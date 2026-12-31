@@ -94,7 +94,20 @@ and calls `InstallLock` at runtime.
 | `goomba` | `Lock`, `InstallLock`, `Create`, `CheckComplete`, `RemoveIncomplete`: the transaction around everything above | — |
 | `cmd/goomba` | The command line | — |
 
-Three internal packages hold the shared safety rules:
+The root directory holds the public API and the two transactions, a file per
+subject (`lock.go`, `install.go`, `change.go`, `apply.go`, `status.go`), each
+with its tests beside it. What they are built from is in `internal/`:
+
+- **`internal/envdir`** takes, locks, checks and removes environment
+  directories, and keeps the incomplete marker.
+- **`internal/linkplan`** orders packages for linking with `dag`, and breaks
+  dependency cycles.
+- **`internal/pycompile`** runs the environment's Python to byte-compile.
+- **`internal/envcheck`** checks the finished tree's symlinks and interpreter.
+- **`internal/staging`** copies an environment beside itself, and exchanges the
+  two.
+
+Three more internal packages hold the shared safety rules:
 
 - **`internal/safedir`** resolves paths one component at a time. It refuses
   directories that another user could change, and follows symlinks only

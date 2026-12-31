@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The source is easier to find your way in: what the transactions are built
+  from moved from the root package to packages below `internal/`. Every import
+  path, the API and all messages are unchanged.
+
 ## v0.2.0
 
 goomba is now a tool for everyday use, not only for creating environments.

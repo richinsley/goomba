@@ -12,9 +12,11 @@ import (
 	"testing"
 
 	"github.com/richinsley/goomba/fetch"
+	"github.com/richinsley/goomba/internal/pycompile"
 	"github.com/richinsley/goomba/link"
 	"github.com/richinsley/goomba/lock"
 	"github.com/richinsley/goomba/record"
+	"github.com/richinsley/goomba/virtual"
 )
 
 // longPlaceholder is a build prefix longer than any test prefix, so binary
@@ -146,7 +148,7 @@ func TestInstallLock(t *testing.T) {
 	}
 	script, err := os.ReadFile(filepath.Join(logDir, "script"))
 	must(t, err)
-	if string(script) != compilePycScript {
+	if string(script) != pycompile.Script {
 		t.Error("the interpreter did not get compile_pyc.py")
 	}
 	stdin, err := os.ReadFile(filepath.Join(logDir, "stdin"))
@@ -535,4 +537,30 @@ func TestInstallInvalidInput(t *testing.T) {
 		}
 		assertNoPrefix(t, prefix)
 	})
+}
+
+// TestVirtualConstrains (S6): a constraint on a virtual package the host
+// has must hold; one on a virtual package the host lacks is satisfied.
+func TestVirtualConstrains(t *testing.T) {
+	c := newChannel(t)
+	cv := buildPkg(t, tspec{name: "cuda-version", version: "12.4", build: "h3060b56_3", subdir: "noarch", noarch: "generic",
+		constrains: []string{"cudatoolkit 12.4|12.4.*", "__cuda >=12"}, files: []tfile{{path: "share/cv", data: "x"}}})
+	lf := c.lockfile(t, nil, cv)
+	for _, tc := range []struct {
+		cuda string
+		ok   bool
+	}{{"11.8", false}, {"12.4", true}, {"", true}} {
+		opt := c.options(t)
+		virt, err := virtual.ApplyOverrides(hostPlatform(t), testVirtual(t), map[string]string{"__cuda": tc.cuda})
+		must(t, err)
+		opt.Virtual = virt
+		err = InstallLock(context.Background(), filepath.Join(t.TempDir(), "env"), lf, opt)
+		var ve *VirtualError
+		switch {
+		case tc.ok && err != nil:
+			t.Errorf("__cuda %q: %v", tc.cuda, err)
+		case !tc.ok && (!errors.As(err, &ve) || !ve.Constrains || ve.Spec != "__cuda >=12" || ve.Have != "__cuda 11.8 0"):
+			t.Errorf("__cuda %q: err = %v (%+v), want a constrains VirtualError", tc.cuda, err, ve)
+		}
+	}
 }

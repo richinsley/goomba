@@ -1,13 +1,9 @@
 package goomba
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 
-	"github.com/richinsley/goomba/internal/safedir"
+	"github.com/richinsley/goomba/internal/envdir"
 )
 
 // CheckComplete reports whether prefix holds a finished environment, for a
@@ -73,74 +69,10 @@ import (
 // must not remove it on that answer alone (RemoveIncomplete refuses to,
 // with errors.ErrUnsupported).
 func CheckComplete(prefix string) error {
-	return checkComplete(prefix, nil)
-}
-
-// checkComplete is CheckComplete; beforeLock, if set, runs between the
-// first reading and the locked one (tests use it to change the prefix
-// there).
-func checkComplete(prefix string, beforeLock func()) error {
 	if prefix == "" {
 		return fmt.Errorf("goomba: %w: empty prefix", ErrInvalidOptions)
 	}
-	resolved, err := safedir.ResolvePath(prefix)
-	if err != nil {
-		return prefixError(prefix, err)
-	}
-	fail := func(err error) error { return fmt.Errorf("goomba: prefix %s: %w", resolved, err) }
-	d, _, err := openPrefixDir(resolved)
-	if err != nil {
-		return err
-	}
-	defer unlockDir(d)
-	st, err := readState(d)
-	if err != nil {
-		return fail(err)
-	}
-	if st.entries == 0 {
-		return fail(st.verdict())
-	}
-	if beforeLock != nil {
-		beforeLock()
-	}
-	if err := tryLockShared(d); err != nil {
-		return fail(err)
-	}
-	if st, err = readState(d); err != nil {
-		return fail(err)
-	}
-	if err := st.verdict(); err != nil {
-		return fail(err)
-	}
-	return nil
-}
-
-// openPrefixDir opens the resolved prefix directory, without following a
-// symlink there and without locking it, and checks that it is a directory
-// of the user's own (safedir.CheckOwnDir). Errors are wrapped for the
-// caller to return.
-func openPrefixDir(resolved string) (*os.File, os.FileInfo, error) {
-	fail := func(err error) error { return fmt.Errorf("goomba: prefix %s: %w", resolved, err) }
-	d, err := openDirNoFollow(resolved)
-	if err != nil {
-		return nil, nil, fail(err)
-	}
-	fi, err := d.Stat()
-	switch {
-	case err != nil:
-		err = fail(err)
-	case !fi.IsDir():
-		err = fail(errNotADir)
-	default:
-		if err = safedir.CheckOwnDir(resolved, fi); err != nil {
-			err = prefixError(resolved, err)
-		}
-	}
-	if err != nil {
-		unlockDir(d)
-		return nil, nil, err
-	}
-	return d, fi, nil
+	return envdir.CheckComplete(prefix, nil)
 }
 
 // RemoveIncomplete removes a prefix that holds an interrupted goomba
@@ -181,21 +113,10 @@ func openPrefixDir(resolved string) (*os.File, os.FileInfo, error) {
 // gets ErrPrefixLocked or, once the prefix is gone, an error wrapping
 // fs.ErrNotExist.
 func RemoveIncomplete(prefix string) error {
-	if !havePrefixLock {
-		return fmt.Errorf("goomba: remove interrupted prefix %s: %w: no prefix lock on this platform", prefix, errors.ErrUnsupported)
-	}
-	if prefix == "" {
+	if envdir.HaveLock && prefix == "" {
 		return fmt.Errorf("goomba: %w: empty prefix", ErrInvalidOptions)
 	}
-	abs, err := filepath.Abs(prefix)
-	if err != nil {
-		return fmt.Errorf("goomba: prefix %s: %w", prefix, err)
-	}
-	resolved, err := safedir.ResolvePath(prefix)
-	if err != nil {
-		return prefixError(prefix, err)
-	}
-	return removePrefix(resolved, resolved != abs, false)
+	return envdir.RemoveIncomplete(prefix)
 }
 
 // RemoveEnvironment removes a finished environment, with everything in it,
@@ -209,82 +130,8 @@ func RemoveIncomplete(prefix string) error {
 // stopped leaves a prefix CheckComplete reports as ErrIncomplete. It is safe
 // for concurrent use.
 func RemoveEnvironment(prefix string) error {
-	if !havePrefixLock {
-		return fmt.Errorf("goomba: remove environment %s: %w: no prefix lock on this platform", prefix, errors.ErrUnsupported)
-	}
-	if prefix == "" {
+	if envdir.HaveLock && prefix == "" {
 		return fmt.Errorf("goomba: %w: empty prefix", ErrInvalidOptions)
 	}
-	abs, err := filepath.Abs(prefix)
-	if err != nil {
-		return fmt.Errorf("goomba: prefix %s: %w", prefix, err)
-	}
-	resolved, err := safedir.ResolvePath(prefix)
-	if err != nil {
-		return prefixError(prefix, err)
-	}
-	return removePrefix(resolved, resolved != abs, true)
-}
-
-// removePrefix is RemoveIncomplete for the resolved prefix path; with
-// keepDir set it leaves the emptied prefix directory in place.
-func removePrefix(resolved string, keepDir, finished bool) error {
-	fail := func(err error) error { return fmt.Errorf("goomba: prefix %s: %w", resolved, err) }
-	d, fi, err := openPrefixDir(resolved)
-	if err != nil {
-		return err
-	}
-	defer unlockDir(d)
-	st, err := readState(d)
-	if err != nil {
-		return fail(err)
-	}
-	if finished {
-		if v := st.verdict(); v != nil && !errors.Is(v, ErrIncomplete) {
-			return fail(fmt.Errorf("not removed: %w", v))
-		}
-	} else if st.entries == 0 {
-		return fail(fmt.Errorf("not removed: %w: %w", ErrNotIncomplete, st.verdict()))
-	}
-	if err := lockOpenDir(d); err != nil {
-		return fail(err)
-	}
-	if now, err := os.Lstat(resolved); errors.Is(err, fs.ErrNotExist) {
-		// Another RemoveIncomplete removed it meanwhile.
-		return fail(fmt.Errorf("removed by another process while it was being locked: %w", err))
-	} else if err != nil || !os.SameFile(now, fi) {
-		return fail(errors.New("prefix was replaced while it was being locked"))
-	}
-	if st, err = readState(d); err != nil {
-		return fail(err)
-	}
-	if finished {
-		if v := st.verdict(); v != nil {
-			return fail(fmt.Errorf("not removed: %w", v))
-		}
-	} else if !st.interrupted() {
-		if v := st.verdict(); v != nil {
-			return fail(fmt.Errorf("not removed: %w: %w", ErrNotIncomplete, v))
-		}
-		return fail(fmt.Errorf("not removed: %w: it holds a finished environment", ErrNotIncomplete))
-	}
-	for range 3 {
-		if err := emptyDir(d); err != nil {
-			return fail(err) // the marker stays
-		}
-		if keepDir {
-			return nil
-		}
-		switch err = rmdirSame(resolved, fi); {
-		case err == nil:
-			return nil
-		case isBusy(err):
-			return nil // the prefix is a mount point: emptied, kept
-		case !isNotEmpty(err):
-			return fail(err)
-		}
-		// Something appeared since it was emptied: empty it again.
-	}
-	_ = markIncomplete(d)
-	return fail(err)
+	return envdir.RemoveEnvironment(prefix)
 }

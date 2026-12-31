@@ -8,6 +8,15 @@ everything you need from the original design document.
 The reason goomba exists is supply-chain safety. Treat every input (archives,
 index data, lockfiles, entry-point strings, paths) as hostile, and fail closed.
 
+## Layout
+
+The root package holds the public API and the transactions, one file per
+subject with its tests beside it (`install.go`, `install_*_test.go`). Put
+anything that needs no exported type of the root package in a package below
+`internal/`. The import paths of the other packages are used by programs
+outside this repository (jumpboot): do not move them. The briefs name files
+as they were when they were written.
+
 ## Your work package
 
 You own exactly the directories your brief lists. Do not edit anything else.

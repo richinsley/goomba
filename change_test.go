@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/richinsley/goomba/internal/envdir"
 	"github.com/richinsley/goomba/lock"
 	"github.com/richinsley/goomba/record"
 )
@@ -232,7 +233,7 @@ func TestPlanUpdate(t *testing.T) {
 
 func TestPlanUnfinished(t *testing.T) {
 	prefix, _ := changeEnv(t)
-	must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", incompleteMarker), nil, 0o644))
+	must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", envdir.Marker), nil, 0o644))
 	if _, err := PlanRemove(ctxT(t), prefix, []string{"lib"}, false); !errors.Is(err, ErrIncomplete) {
 		t.Errorf("error %v, want ErrIncomplete", err)
 	}

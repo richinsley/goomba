@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/richinsley/goomba/dag"
+	"github.com/richinsley/goomba/internal/linkplan"
 	"github.com/richinsley/goomba/link"
 	"github.com/richinsley/goomba/lock"
 	"github.com/richinsley/goomba/record"
@@ -114,7 +115,7 @@ func (c *Change) Empty() bool {
 
 // needDims are the dimensions of an install plan that together hold every
 // dependency edge, those moved aside to break cycles included.
-var needDims = []int{dimLink, dimCycle}
+var needDims = []int{linkplan.DimLink, linkplan.DimCycle}
 
 // envState is an environment as the planner sees it.
 type envState struct {
@@ -199,15 +200,15 @@ func newInstalled(lf *lock.Lockfile) (*envState, error) {
 }
 
 func needGraph(recs []*record.PackageRecord) (*dag.Graph[string], error) {
-	sc, err := scanSpecs(recs)
+	sc, err := linkplan.ScanSpecs(recs)
 	if err != nil {
 		return nil, err
 	}
-	p, err := planInstall(recs, sc)
+	p, err := linkplan.New(recs, sc)
 	if err != nil {
 		return nil, err
 	}
-	return p.graph, nil
+	return p.Graph, nil
 }
 
 // needed returns the roots outside gone and everything they depend on.
@@ -474,7 +475,7 @@ func (in *envState) keepUnneeded(recs []*record.PackageRecord, req solve.Request
 	for _, r := range recs {
 		have[r.Name] = true
 	}
-	for _, layer := range in.graph.Layers(dimLink) {
+	for _, layer := range in.graph.Layers(linkplan.DimLink) {
 		for _, n := range layer {
 			if have[n] {
 				continue

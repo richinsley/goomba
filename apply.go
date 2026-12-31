@@ -16,6 +16,11 @@ import (
 	"time"
 
 	"github.com/richinsley/goomba/fetch"
+	"github.com/richinsley/goomba/internal/envcheck"
+	"github.com/richinsley/goomba/internal/envdir"
+	"github.com/richinsley/goomba/internal/linkplan"
+	"github.com/richinsley/goomba/internal/pycompile"
+	"github.com/richinsley/goomba/internal/staging"
 	"github.com/richinsley/goomba/link"
 	"github.com/richinsley/goomba/lock"
 	"github.com/richinsley/goomba/record"
@@ -70,7 +75,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 		return fmt.Errorf("goomba: %w: no change", ErrInvalidOptions)
 	case opt.BeforeCommit != nil:
 		return fmt.Errorf("goomba: %w: BeforeCommit is not supported when changing an environment", ErrInvalidOptions)
-	case !haveExchange || !havePrefixLock:
+	case !staging.Supported || !envdir.HaveLock:
 		return fmt.Errorf("goomba: change environment %s: %w on this platform", prefix, errors.ErrUnsupported)
 	}
 	if opt.Cmd == "" {
@@ -120,11 +125,11 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 	// 1. Plan the new packages.
 	after := c.After.Records()
 	slices.SortFunc(after, func(a, b *record.PackageRecord) int { return cmp.Compare(a.Name, b.Name) })
-	sc, err := scanSpecs(after)
+	sc, err := linkplan.ScanSpecs(after)
 	if err != nil {
 		return err
 	}
-	plan, err := planInstall(after, sc)
+	plan, err := linkplan.New(after, sc)
 	if err != nil {
 		return err
 	}
@@ -137,7 +142,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 	var layers [][]int               // indexes into recs
 	var py *link.PythonInfo
 	var pyErr error
-	for _, l := range plan.layers {
+	for _, l := range plan.Layers {
 		var layer []int
 		for _, i := range l {
 			if isNew[after[i].Name] {
@@ -165,7 +170,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 		if err != nil {
 			return err
 		}
-		nsc, err := scanSpecs(recs)
+		nsc, err := linkplan.ScanSpecs(recs)
 		if err != nil {
 			return err
 		}
@@ -204,7 +209,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 	if err != nil {
 		return err
 	}
-	defer func() { unlockDir(oldDir) }()
+	defer func() { envdir.Unlock(oldDir) }()
 	now, err := readPrefixLock(ctx, prefix)
 	if err != nil {
 		return err
@@ -216,8 +221,8 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 	if err != nil {
 		return fail(err)
 	}
-	if a, _, _ := fileID(oldInfo); true {
-		if b, _, _ := fileID(parent); a != b {
+	if a, _, _ := staging.FileID(oldInfo); true {
+		if b, _, _ := staging.FileID(parent); a != b {
 			return fail(fmt.Errorf("%w: the environment itself is mounted there", ErrMountPoint))
 		}
 	}
@@ -227,11 +232,11 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 	}
 
 	// 4. Copy it.
-	was, err := treeState(ctx, prefix)
+	was, err := staging.TreeState(ctx, prefix)
 	if err != nil {
 		return fail(err)
 	}
-	st, err := openStage(prefix)
+	st, err := staging.Open(prefix)
 	if err != nil {
 		return err
 	}
@@ -240,25 +245,25 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 		if exchanged {
 			return
 		}
-		if rerr := st.remove(); rerr != nil && err != nil {
-			err = errors.Join(err, fmt.Errorf("goomba: remove %s: %w", st.dir, rerr))
+		if rerr := st.Remove(); rerr != nil && err != nil {
+			err = errors.Join(err, fmt.Errorf("goomba: remove %s: %w", st.Dir, rerr))
 		}
 	}()
-	if err := cloneTree(ctx, prefix, st.env); err != nil {
+	if err := staging.Clone(ctx, prefix, st.Env); err != nil {
 		return fail(err)
 	}
-	newDir, err := lockDir(st.env)
+	newDir, err := envdir.LockDir(st.Env)
 	if err != nil {
 		return fail(err)
 	}
-	defer func() { unlockDir(newDir) }()
+	defer func() { envdir.Unlock(newDir) }()
 	step("copied")
 
 	// 5. Check the paths: the packages that stay, then the new ones.
 	user := newUserSpecs(c.After.Specs)
 	linkOptions := func(i int) link.Options {
 		return link.Options{
-			Prefix:        st.env,
+			Prefix:        st.Env,
 			FinalPrefix:   prefix,
 			Platform:      c.After.Platform,
 			Python:        py,
@@ -306,7 +311,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 		return err
 	}
 	for _, r := range removed {
-		if err := link.Unlink(ctx, st.env, r); err != nil {
+		if err := link.Unlink(ctx, st.Env, r); err != nil {
 			return fmt.Errorf("goomba: %w", err)
 		}
 	}
@@ -317,10 +322,10 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 			if path.Base(path.Dir(d.path)) != "__pycache__" || !strings.HasSuffix(d.path, ".pyc") {
 				continue
 			}
-			if _, _, err := resolveIn(st.env, path.Dir(d.path)); err != nil {
+			if _, _, err := envcheck.Resolve(st.Env, path.Dir(d.path)); err != nil {
 				return fail(err)
 			}
-			if err := os.Remove(filepath.Join(st.env, filepath.FromSlash(d.path))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := os.Remove(filepath.Join(st.Env, filepath.FromSlash(d.path))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fail(err)
 			}
 		}
@@ -336,7 +341,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 			inst, err := link.Link(ctx, dirs[i], recs[i], linkOptions(i))
 			if err != nil {
 				if errors.Is(err, link.ErrExists) {
-					if ce := cl.attributeExistsError(st.env, i, err, dests[i], names); ce != nil {
+					if ce := cl.attributeExistsError(st.Env, i, err, dests[i], names); ce != nil {
 						return fmt.Errorf("goomba: link %s: %w", dists[i], ce)
 					}
 				}
@@ -351,10 +356,10 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 		}
 	}
 	// Symlink digests; this also checks that the new symlinks stay inside.
-	if err = rehashSymlinks(ctx, st.env, insts); err != nil {
+	if err = envcheck.RehashSymlinks(ctx, st.Env, insts); err != nil {
 		return err
 	}
-	if err = closeNewDirs(st.env, insts); err != nil {
+	if err = closeNewDirs(st.Env, insts); err != nil {
 		return err
 	}
 	step("linked")
@@ -371,18 +376,18 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 				return err
 			}
 			if isNew["python"] {
-				err = verifyInterpreter(st.env, py, dirs, insts)
+				err = envcheck.Interpreter(st.Env, py, dirs, insts)
 			} else {
-				err = checkInterpreter(st.env, py, metas)
+				err = checkInterpreter(st.Env, py, metas)
 			}
 			if err != nil {
 				return err
 			}
-			res, err := compilePyc(ctx, st.env, prefix, py, sources, conc)
+			res, err := pycompile.Compile(ctx, st.Env, prefix, py, sources, conc)
 			if err != nil {
 				return err
 			}
-			emit(Event{Kind: EventCompiled, Done: int64(res.compiled), Total: int64(res.total)})
+			emit(Event{Kind: EventCompiled, Done: int64(res.Compiled), Total: int64(res.Total)})
 		}
 	}
 	step("compiled")
@@ -400,10 +405,10 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 				r.Size = fi.Size()
 			}
 		}
-		if err = link.WriteCondaMeta(st.env, r, insts[i], linkOptions(i)); err != nil {
+		if err = link.WriteCondaMeta(st.Env, r, insts[i], linkOptions(i)); err != nil {
 			return fmt.Errorf("goomba: %w", err)
 		}
-		if err = dropGroupWrite(filepath.Join(st.env, "conda-meta", dists[i]+".json")); err != nil {
+		if err = dropGroupWrite(filepath.Join(st.Env, "conda-meta", dists[i]+".json")); err != nil {
 			return err
 		}
 	}
@@ -416,29 +421,29 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 			have = newUserSpecs([]string{m.RequestedSpec})
 		}
 		if want := user.requested(m.Record.Name); want != have.requested(m.Record.Name) {
-			if err = link.SetRequestedSpec(st.env, m.Record, want); err != nil {
+			if err = link.SetRequestedSpec(st.Env, m.Record, want); err != nil {
 				return fmt.Errorf("goomba: %w", err)
 			}
 		}
 	}
 	entry := link.HistoryEntry{Time: time.Now(), Cmd: cmd, Removed: removed, Added: recs, Update: newUserSpecs(c.asked).text, Remove: c.dropped}
-	if err = link.AppendHistoryEntry(st.env, entry); err != nil {
+	if err = link.AppendHistoryEntry(st.Env, entry); err != nil {
 		return fmt.Errorf("goomba: %w", err)
 	}
-	if err = dropGroupWrite(filepath.Join(st.env, "conda-meta", "history")); err != nil {
+	if err = dropGroupWrite(filepath.Join(st.Env, "conda-meta", "history")); err != nil {
 		return err
 	}
 	step("recorded")
 
 	// 10. Make it durable, check that nothing was lost, and exchange.
-	if err = syncTree(newDir); err != nil {
+	if err = staging.Sync(newDir); err != nil {
 		return fail(fmt.Errorf("sync: %w", err))
 	}
-	is, err := treeState(ctx, prefix)
+	is, err := staging.TreeState(ctx, prefix)
 	if err != nil {
 		return fail(err)
 	}
-	if p := firstDifference(was, is); p != "" {
+	if p := staging.FirstDifference(was, is); p != "" {
 		return fail(fmt.Errorf("%w: something else changed %s", ErrChanged, p))
 	}
 	if fi, err := os.Lstat(prefix); err != nil || !os.SameFile(fi, oldInfo) {
@@ -448,7 +453,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 		return err
 	}
 	step("ready")
-	if err = exchangeDirs(st.env, prefix); err != nil {
+	if err = staging.Exchange(st.Env, prefix); err != nil {
 		return fail(err)
 	}
 	exchanged = true
@@ -457,7 +462,7 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 		_ = d.Sync()
 		d.Close()
 	}
-	rerr := st.remove()
+	rerr := st.Remove()
 	emit(Event{Kind: EventDone, Done: total, Total: total})
 	if rerr != nil {
 		return fmt.Errorf("goomba: %w: %w", ErrOldNotRemoved, rerr)
@@ -469,17 +474,17 @@ func applyChange(ctx context.Context, prefix string, c *Change, opt InstallOptio
 // path prefix.
 func lockFinished(prefix string) (*os.File, fs.FileInfo, error) {
 	fail := func(err error) error { return fmt.Errorf("goomba: prefix %s: %w", prefix, err) }
-	d, fi, err := openPrefixDir(prefix)
+	d, fi, err := envdir.OpenDir(prefix)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := lockOpenDir(d); err != nil {
+	if err := envdir.LockOpen(d); err != nil {
 		d.Close()
 		return nil, nil, fail(err)
 	}
-	st, err := readState(d)
+	st, err := envdir.ReadState(d)
 	if err == nil {
-		err = st.verdict()
+		err = st.Verdict()
 	}
 	if err == nil {
 		// Another change may have exchanged it before the lock was taken.
@@ -488,7 +493,7 @@ func lockFinished(prefix string) (*os.File, fs.FileInfo, error) {
 		}
 	}
 	if err != nil {
-		unlockDir(d)
+		envdir.Unlock(d)
 		return nil, nil, fail(err)
 	}
 	return d, fi, nil
@@ -516,16 +521,16 @@ func samePackages(a, b *lock.Lockfile) bool {
 func unlinkOrder(lf *lock.Lockfile, gone map[string]bool) ([]*record.PackageRecord, error) {
 	recs := lf.Records()
 	slices.SortFunc(recs, func(a, b *record.PackageRecord) int { return cmp.Compare(a.Name, b.Name) })
-	sc, err := scanSpecs(recs)
+	sc, err := linkplan.ScanSpecs(recs)
 	if err != nil {
 		return nil, err
 	}
-	p, err := planInstall(recs, sc)
+	p, err := linkplan.New(recs, sc)
 	if err != nil {
 		return nil, err
 	}
 	var out []*record.PackageRecord
-	for _, layer := range slices.Backward(p.layers) {
+	for _, layer := range slices.Backward(p.Layers) {
 		for _, i := range layer {
 			if gone[recs[i].Name] {
 				out = append(out, recs[i])
@@ -606,7 +611,7 @@ func closeNewDirs(prefix string, insts []*link.Installed) error {
 	return nil
 }
 
-// checkInterpreter is verifyInterpreter for an interpreter that was already
+// checkInterpreter is envcheck.Interpreter for an interpreter that was already
 // in the environment: it must resolve to a regular file, inside the prefix,
 // that an installed package lists. Its contents are not compared: whoever
 // could change them could change the record too, and it is the interpreter
@@ -615,7 +620,7 @@ func checkInterpreter(prefix string, py *link.PythonInfo, metas []*link.CondaMet
 	fail := func(format string, a ...any) error {
 		return fmt.Errorf("goomba: compile .pyc: %w: "+format, append([]any{ErrCompilePyc}, a...)...)
 	}
-	final, exists, err := resolveIn(prefix, py.Executable)
+	final, exists, err := envcheck.Resolve(prefix, py.Executable)
 	if err != nil || !exists {
 		return fail("interpreter %s not found (%v)", py.Executable, err)
 	}
