@@ -217,7 +217,7 @@ func (e *Explicit) Resolve(lookup func(url string) (*record.PackageRecord, bool)
 		if ent.SHA256 != "" && !strings.EqualFold(r.SHA256, ent.SHA256) {
 			return nil, fmt.Errorf("lock: explicit: %q: sha256 %s, index has %q: %w", redactURL(ent.URL), ent.SHA256, r.SHA256, ErrHashMismatch)
 		}
-		channel, subdir, _, err := splitArchiveURL(canonicalHost(ent.URL))
+		channel, subdir, _, err := splitArchiveURL(canonicalURL(ent.URL))
 		if err != nil {
 			return nil, invalidf("explicit: %q: %v", redactURL(ent.URL), err)
 		}

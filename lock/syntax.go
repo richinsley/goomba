@@ -253,6 +253,18 @@ func canonicalHost(raw string) string {
 	return scheme + "://" + host + rest[end:]
 }
 
+// canonicalURL puts a package URL in the one form lockfiles hold: the
+// authority as canonicalHost leaves it, and a "%21" in the file name
+// written "!". Channel indexes and conda-meta spell the epoch of a version
+// like x264's 1!164.3095 as "%21"; both spellings name the same file, since
+// '!' needs no escape in a URL path. No other escape is decoded, so
+// parseHTTPS still refuses every '%' that is left.
+func canonicalURL(raw string) string {
+	raw = canonicalHost(raw)
+	i := strings.LastIndexByte(raw, '/') + 1
+	return raw[:i] + strings.ReplaceAll(raw[i:], "%21", "!")
+}
+
 // checkChannel validates a channel base URL: canonical https with no
 // trailing slash.
 func checkChannel(raw string) error {

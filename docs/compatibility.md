@@ -318,6 +318,10 @@ index. Here is one written by `goomba lock`, shortened to one package:
 
 - **Reading is strict.** The reader refuses unknown or duplicate keys,
   nulls, URLs with credentials, and anything that fails validation.
+- **Epochs.** A version such as x264's `1!164.3095` is written with a plain
+  `!` in the package URL. Indexes and `conda-meta` spell it `%21`; goomba
+  converts that when it builds a lockfile. A lockfile containing any
+  percent-escape is refused.
 - **Bundles.** `lock.Bundle` keeps one lockfile per platform in one file.
   The CLI does not write bundles.
 - **@EXPLICIT export:** `goomba export --explicit` writes conda's explicit

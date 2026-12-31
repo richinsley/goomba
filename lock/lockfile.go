@@ -378,8 +378,8 @@ func cloneStrings(s []string) []string {
 // Virtual packages in recs (names starting with "__") are skipped: they
 // belong in virt (see Lockfile.Virtual). Hash digests are lower-cased,
 // channel and package URLs get a canonical authority (lower-case scheme and
-// host, no trailing dot, no explicit :443), channel URLs lose a trailing
-// slash, and packages are sorted by name. A record whose Fn
+// host, no trailing dot, no explicit :443), a "%21" in a package URL's file
+// name becomes "!", channel URLs lose a trailing slash, and packages are sorted by name. A record whose Fn
 // is set must match its URL's file name. The inputs are not modified or
 // retained.
 func FromRecords(platform string, channels, specs []string, virt map[string]string, recs []*record.PackageRecord) (*Lockfile, error) {
@@ -405,7 +405,7 @@ func FromRecords(platform string, channels, specs []string, virt map[string]stri
 			continue
 		}
 		if r.Fn != "" {
-			if _, _, fn, err := splitArchiveURL(r.URL); err == nil && fn != r.Fn {
+			if _, _, fn, err := splitArchiveURL(canonicalURL(r.URL)); err == nil && fn != r.Fn {
 				return nil, invalidf("package %q: fn %q does not match url %q", r.Name, r.Fn, redactURL(r.URL))
 			}
 		}
@@ -426,7 +426,7 @@ func packageFromRecord(r *record.PackageRecord) Package {
 		BuildNumber:            r.BuildNumber,
 		Subdir:                 r.Subdir,
 		Noarch:                 r.Noarch,
-		URL:                    canonicalHost(r.URL),
+		URL:                    canonicalURL(r.URL),
 		SHA256:                 strings.ToLower(r.SHA256),
 		MD5:                    strings.ToLower(r.MD5),
 		Size:                   r.Size,
