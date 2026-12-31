@@ -2,13 +2,26 @@
 
 goomba creates conda environments in pure Go, without micromamba or conda.
 It resolves match specs against conda channels into a lockfile, and installs
-a lockfile into a new environment, verifying every package against its
-sha256. It works as a Go library and as a command.
+a lockfile into an environment, verifying every package against its sha256.
+It can also install into, update and remove packages from an environment. It works as a Go library and as a command.
 
 ```sh
 goomba create -p ./py312 python=3.12 pip
 ./py312/bin/python -c 'import ssl, sqlite3; print("ok")'
 ```
+
+Everyday use looks like conda or micromamba:
+
+```sh
+goomba create -n demo python=3.12 pip
+goomba install -n demo numpy
+goomba update -n demo --all
+goomba run -n demo python -c 'import numpy; print(numpy.__version__)'
+goomba env list
+```
+
+[docs/cli.md](docs/cli.md) has the rest: `activate`, `remove`, `search`,
+`lock` and others.
 
 goomba was built so that Go programs can provision Python without
 downloading and running a package manager. The resolver and installer are
@@ -40,10 +53,7 @@ Windows is not supported.
 
 It does not:
 
-- install into, update or remove packages from an existing environment (it
-  can show what that would change, with `--dry-run`);
-- activate environments;
-- run package scripts;
+- run package scripts (activation scripts only when you ask for it);
 - install pip packages.
 
 [docs/compatibility.md](docs/compatibility.md) lists exactly what is

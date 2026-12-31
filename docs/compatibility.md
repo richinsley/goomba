@@ -182,8 +182,20 @@ Not supported:
 - exclude-newer;
 - dependency overrides;
 - pinned files;
-- changing an existing environment (install, update, remove): goomba only
-  shows what would change, with `--dry-run`.
+- `environment.yml` files, and conda's configuration files (`.condarc`);
+- stacked activation.
+
+### Changing an environment
+
+Compared by hand with micromamba 2.2.0's `--dry-run` for eight changes to one
+42-package environment on macOS. Where the plans differ:
+
+- **Dependents.** `remove numpy` is refused when pandas was asked for;
+  micromamba removes pandas too. `--cascade` does the same in goomba.
+- **Staying put.** `install scipy` adds a scipy that fits the installed numpy;
+  micromamba takes the newest and upgrades numpy and pandas for it.
+- **Relinking.** micromamba relinks every `noarch: python` package when python
+  changes at all, goomba only when its site-packages directory moves.
 
 ## Virtual packages
 
