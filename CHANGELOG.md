@@ -26,6 +26,8 @@ Releases now hold programs for Linux and macOS, on x86-64 and ARM64, and an
 
 - Lockfiles accept packages whose version has an epoch, such as conda-forge's
   x264. Environments with ffmpeg could not be created before.
+- A malformed channel index could crash goomba (GO-2026-6865, in
+  `klauspost/compress`, now v1.20.5).
 - An archive in the package cache that another of your own programs changed at
   the moment it was unpacked could be installed as changed. Every block is now
   checked as it is read.
@@ -38,6 +40,7 @@ Releases now hold programs for Linux and macOS, on x86-64 and ARM64, and an
   `link.Options.FinalPrefix` and `link.SetRequestedSpec`;
   `dag.Graph.AscendentsAcross`.
 - Nothing was removed or renamed.
+- goomba now needs Go 1.25.
 
 ## v0.1.0
 

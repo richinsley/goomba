@@ -65,7 +65,7 @@ sh install.sh
 You can also take an archive from the
 [releases](https://github.com/richinsley/goomba/releases)
 ([how to verify it](docs/releasing.md#verify-a-release)), or build goomba with
-Go 1.24 or later:
+Go 1.25 or later:
 
 ```sh
 go install github.com/richinsley/goomba/cmd/goomba@latest

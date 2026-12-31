@@ -4,7 +4,7 @@
 go get github.com/richinsley/goomba
 ```
 
-goomba needs Go 1.24 or later. The API reference is on
+goomba needs Go 1.25 or later. The API reference is on
 [pkg.go.dev](https://pkg.go.dev/github.com/richinsley/goomba). This page
 shows how the pieces fit together. Every example here is a complete program
 in [examples/](../examples), and was run against the release.

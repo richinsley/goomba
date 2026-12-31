@@ -23,12 +23,12 @@ End every commit message with:
 
 ## Rules
 
-- Go language level 1.24 (`go.mod`). The machine has Go 1.25.7: always run Go
+- Go language level 1.25 (`go.mod`). The machine has Go 1.25.7: always run Go
   with `GOTOOLCHAIN=local`.
 - Pure Go, `CGO_ENABLED=0` must build. No `os/exec` unless your brief allows a
   specific command.
 - Dependencies: the standard library plus exactly these, at these versions:
-  `github.com/klauspost/compress@v1.18.0`,
+  `github.com/klauspost/compress@v1.20.5`,
   `github.com/vmihailenco/msgpack/v5@v5.4.1`, `golang.org/x/sys@v0.40.0`.
   Never add another module.
 - Library code never reads environment variables, config files or the home
