@@ -26,6 +26,9 @@ Releases now hold programs for Linux and macOS, on x86-64 and ARM64, and an
 
 - Lockfiles accept packages whose version has an epoch, such as conda-forge's
   x264. Environments with ffmpeg could not be created before.
+- An archive in the package cache that another of your own programs changed at
+  the moment it was unpacked could be installed as changed. Every block is now
+  checked as it is read.
 - The test suite passes on macOS, and CI runs it there.
 
 ### For Go programs
