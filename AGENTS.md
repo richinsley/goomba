@@ -1,5 +1,8 @@
 # goomba — guide for implementing agents
 
+**Using goomba in another program?** Read [docs/agents.md](docs/agents.md). This
+file is for working on goomba itself.
+
 goomba replaces micromamba with pure Go: it resolves conda match specs to
 lockfiles and installs lockfiles into environment prefixes. The design is
 summarised in `docs/architecture.md`; your brief in `docs/briefs/` restates
@@ -7,6 +10,15 @@ everything you need from the original design document.
 
 The reason goomba exists is supply-chain safety. Treat every input (archives,
 index data, lockfiles, entry-point strings, paths) as hostile, and fail closed.
+
+## Layout
+
+The root package holds the public API and the transactions, one file per
+subject with its tests beside it (`install.go`, `install_*_test.go`). Put
+anything that needs no exported type of the root package in a package below
+`internal/`. The import paths of the other packages are used by programs
+outside this repository (jumpboot): do not move them. The briefs name files
+as they were when they were written.
 
 ## Your work package
 
@@ -19,7 +31,7 @@ Work only in the git worktree your prompt names, on its branch. Commit there
 with clear messages; never push, never merge, never touch other worktrees.
 End every commit message with:
 
-    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 ## Rules
 

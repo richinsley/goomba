@@ -1,8 +1,8 @@
 # Conda support
 
-goomba implements the part of conda that creating an environment needs:
-reading channels, solving match specs, and installing packages into a new
-prefix. This page lists what it does today. Anything not listed here is not
+goomba implements the part of conda that creating, changing and using
+environments needs: reading channels, solving match specs, installing, updating
+and removing packages, and running programs. This page lists what it does today. Anything not listed here is not
 supported.
 
 ## Platforms
@@ -10,7 +10,8 @@ supported.
 | Platform | Status |
 | --- | --- |
 | linux-64 | Supported and tested end to end, including file-for-file comparisons with micromamba 2.2.0 (contents compared after normalising the install path). |
-| linux-aarch64 and other Linux platforms | Should work; not tested on such hardware. |
+| linux-aarch64 | Supported. CI runs the test suite on it, and every release is installed and tried there. |
+| Other Linux platforms | Should work; not tested. |
 | osx-arm64 | Builds, passes the Go race-test suite, and completed a live `python=3.12 pip` install on macOS 27.0.1. The installed Python, pip entry point, SSL and SQLite ran. Two environments were compared by hand with micromamba 2.2.0's on macOS 27.2: `python=3.12 pip` (18 packages) and `python=3.11 pip ffmpeg opencv` (158 packages, with gdk-pixbuf's link script not run). The packages, file lists, symlinks, executable bits and file contents matched, after normalising the install path and setting code signatures aside; the only files missing were the two gdk-pixbuf's script writes. `conda-meta` and byte-compiled files were not compared, and no automated test repeats this on macOS. Rewritten binaries are re-signed with `/usr/bin/codesign -s - -f`, as conda and mamba do. |
 | osx-64 | Builds and passes `go vet`; not runtime-tested. |
 | win-64 | Not supported. goomba cannot install Python entry points such as `pip.exe` (it has no launcher), and has no prefix lock without `flock`. |
@@ -278,9 +279,11 @@ disagree.
   hostile archive entries.
 - **Menu shortcuts.** `menuinst` shortcuts are not created; `Menu/*.json`
   files are installed as ordinary files.
-- **Not done at all:** environment activation and activation scripts,
-  `conda run`, package signature verification, and conda's `.condarc` or
-  environment variables.
+- **Activation scripts** that packages ship run only with
+  `goomba activate --run-scripts`. `goomba run` never runs them.
+- **Not done at all:** package signature verification, and conda's `.condarc` or
+  environment variables (but see [cli.md](cli.md#environment-variables) for
+  `CONDA_OVERRIDE_*` and `CONDA_PREFIX`).
 
 ## Differences from micromamba's result
 

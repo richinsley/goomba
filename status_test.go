@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/richinsley/goomba/internal/envdir"
 )
 
 // statSnapshot describes everything below and including root: path, mode,
@@ -59,7 +61,7 @@ func incompletePrefix(t *testing.T) string {
 	prefix := filepath.Join(tempDir(t), "env")
 	must(t, os.Mkdir(prefix, 0o700))
 	must(t, os.MkdirAll(filepath.Join(prefix, "conda-meta"), 0o755))
-	must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", incompleteMarker), []byte("goomba is creating this environment\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", envdir.Marker), []byte("goomba is creating this environment\n"), 0o644))
 	must(t, os.MkdirAll(filepath.Join(prefix, "lib"), 0o755))
 	must(t, os.WriteFile(filepath.Join(prefix, "lib", "a"), []byte("a"), 0o644))
 	return prefix
@@ -138,35 +140,35 @@ func TestCheckComplete(t *testing.T) {
 		prefix := incompletePrefix(t)
 		// flock locks belong to the open file description: a second open
 		// in this process conflicts as another process's would.
-		l, err := lockDir(prefix)
+		l, err := envdir.LockDir(prefix)
 		must(t, err)
 		if err := checkUnchanged(t, prefix); !errors.Is(err, ErrPrefixLocked) {
 			t.Errorf("err = %v, want ErrPrefixLocked", err)
 		}
 		// Even once the marker is gone (InstallLock removes it just
 		// before it releases the lock).
-		must(t, os.Remove(filepath.Join(prefix, "conda-meta", incompleteMarker)))
+		must(t, os.Remove(filepath.Join(prefix, "conda-meta", envdir.Marker)))
 		if err := checkUnchanged(t, prefix); !errors.Is(err, ErrPrefixLocked) {
 			t.Errorf("err = %v, want ErrPrefixLocked", err)
 		}
-		unlockDir(l)
+		envdir.Unlock(l)
 		if err := checkUnchanged(t, prefix); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("unlocked, no history: err = %v, want fs.ErrNotExist", err)
 		}
 		// A shared lock (another check) does not count.
-		must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", incompleteMarker), nil, 0o644))
-		s, err := openDirNoFollow(prefix)
+		must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", envdir.Marker), nil, 0o644))
+		s, err := envdir.OpenNoFollow(prefix)
 		must(t, err)
-		defer unlockDir(s)
-		must(t, tryLockShared(s))
+		defer envdir.Unlock(s)
+		must(t, envdir.TryLockShared(s))
 		if err := checkUnchanged(t, prefix); !errors.Is(err, ErrIncomplete) {
 			t.Errorf("shared lock held: err = %v, want ErrIncomplete", err)
 		}
-		// A shared lock held longer than lockDir waits keeps an install out.
-		if l, err := lockDir(prefix); !errors.Is(err, ErrPrefixLocked) {
-			t.Errorf("lockDir under a shared lock: %v", err)
+		// A shared lock held longer than envdir.LockDir waits keeps an install out.
+		if l, err := envdir.LockDir(prefix); !errors.Is(err, ErrPrefixLocked) {
+			t.Errorf("LockDir under a shared lock: %v", err)
 			if l != nil {
-				unlockDir(l)
+				envdir.Unlock(l)
 			}
 		}
 	})
@@ -179,7 +181,7 @@ func TestCheckComplete(t *testing.T) {
 		// as not an environment.
 		prefix := filepath.Join(t.TempDir(), "env")
 		must(t, os.Mkdir(prefix, 0o700))
-		l, err := lockDir(prefix)
+		l, err := envdir.LockDir(prefix)
 		must(t, err)
 		if err := checkUnchanged(t, prefix); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrPrefixLocked) {
 			t.Errorf("locked empty prefix: %v, want fs.ErrNotExist", err)
@@ -203,7 +205,7 @@ func TestCheckComplete(t *testing.T) {
 			if err := checkUnchanged(t, prefix); !errors.Is(err, ErrPrefixLocked) {
 				t.Errorf("%s, locked: %v, want ErrPrefixLocked", name, err)
 			}
-			unlockDir(l)
+			envdir.Unlock(l)
 			want := fs.ErrNotExist
 			if name == "empty conda-meta" {
 				want = ErrIncomplete // what a kill just before removing it leaves
@@ -213,10 +215,10 @@ func TestCheckComplete(t *testing.T) {
 			}
 			must(t, os.RemoveAll(prefix))
 			must(t, os.Mkdir(prefix, 0o700))
-			l, err = lockDir(prefix)
+			l, err = envdir.LockDir(prefix)
 			must(t, err)
 		}
-		unlockDir(l)
+		envdir.Unlock(l)
 	})
 	t.Run("decides on the locked reading", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
@@ -227,12 +229,12 @@ func TestCheckComplete(t *testing.T) {
 		// from the second reading, not ErrIncomplete for a finished
 		// environment (which a caller would delete).
 		prefix := incompletePrefix(t)
-		l, err := lockDir(prefix)
+		l, err := envdir.LockDir(prefix)
 		must(t, err)
-		err = checkComplete(prefix, func() {
+		err = envdir.CheckComplete(prefix, func() {
 			must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", "history"), nil, 0o644))
-			must(t, os.Remove(filepath.Join(prefix, "conda-meta", incompleteMarker)))
-			unlockDir(l)
+			must(t, os.Remove(filepath.Join(prefix, "conda-meta", envdir.Marker)))
+			envdir.Unlock(l)
 		})
 		if err != nil {
 			t.Errorf("a commit between the readings: %v, want nil", err)
@@ -243,15 +245,15 @@ func TestCheckComplete(t *testing.T) {
 		must(t, os.MkdirAll(filepath.Join(prefix, "conda-meta"), 0o755))
 		must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", "history"), nil, 0o644))
 		var l2 *os.File
-		err = checkComplete(prefix, func() {
+		err = envdir.CheckComplete(prefix, func() {
 			var err error
-			l2, err = lockDir(prefix)
+			l2, err = envdir.LockDir(prefix)
 			must(t, err)
 		})
 		if !errors.Is(err, ErrPrefixLocked) {
 			t.Errorf("locked between the readings: %v, want ErrPrefixLocked", err)
 		}
-		unlockDir(l2)
+		envdir.Unlock(l2)
 	})
 	t.Run("never misreports a commit", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
@@ -264,7 +266,7 @@ func TestCheckComplete(t *testing.T) {
 		prefix := filepath.Join(t.TempDir(), "env")
 		must(t, os.MkdirAll(filepath.Join(prefix, "conda-meta"), 0o755))
 		must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", "history"), nil, 0o644))
-		marker := filepath.Join(prefix, "conda-meta", incompleteMarker)
+		marker := filepath.Join(prefix, "conda-meta", envdir.Marker)
 		var stop atomic.Bool
 		var wg sync.WaitGroup
 		var bad atomic.Int64
@@ -285,14 +287,14 @@ func TestCheckComplete(t *testing.T) {
 			}()
 		}
 		for range 300 {
-			l, err := lockDir(prefix)
+			l, err := envdir.LockDir(prefix)
 			if err != nil {
-				t.Errorf("lockDir against checks only: %v", err)
+				t.Errorf("LockDir against checks only: %v", err)
 				continue
 			}
 			must(t, os.WriteFile(marker, nil, 0o644))
 			must(t, os.Remove(marker))
-			unlockDir(l)
+			envdir.Unlock(l)
 		}
 		stop.Store(true)
 		wg.Wait()

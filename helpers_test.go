@@ -488,3 +488,67 @@ done
 exit ` + strconv.Itoa(exitCode) + `
 `
 }
+
+func rec(name, noarch string, depends ...string) *record.PackageRecord {
+	return &record.PackageRecord{Name: name, Version: "1", Build: "0", Noarch: noarch, Depends: depends}
+}
+
+func names(recs []*record.PackageRecord, idx []int) []string {
+	var out []string
+	for _, i := range idx {
+		out = append(out, recs[i].Name)
+	}
+	return out
+}
+
+func skipIfRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root")
+	}
+}
+
+// copyTree copies a directory tree (files, directories, symlinks), as a user
+// with read access to a cache could.
+func copyTree(t *testing.T, src, dst string) {
+	t.Helper()
+	must(t, filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		out := filepath.Join(dst, rel)
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case fi.IsDir():
+			return os.MkdirAll(out, 0o777)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(target, out)
+		default:
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(out, b, fi.Mode().Perm()|0o200)
+		}
+	}))
+}
+
+// cancelEnv is a small environment with a python <-> pip cycle, a noarch
+// package to byte-compile and a few platform packages.
+func cancelEnv(t testing.TB, python testPkg) []testPkg {
+	return []testPkg{
+		python,
+		buildPkg(t, tspec{name: "pip", version: "1", build: "0", subdir: "noarch", noarch: "python", depends: []string{"python"},
+			files: []tfile{{path: "site-packages/pip/__init__.py", data: "x = 1\n"}}, entryPoints: []string{"pip = pip:main"}}),
+		buildPkg(t, tspec{name: "aaa", version: "1", build: "0", files: []tfile{{path: "lib/a", data: "a"}, {path: "lib/a.so", link: "a"}}}),
+		buildPkg(t, tspec{name: "bbb", version: "1", build: "0", depends: []string{"aaa"}, files: []tfile{{path: "lib/b", data: "b"}}}),
+		buildPkg(t, tspec{name: "ccc", version: "1", build: "0", depends: []string{"bbb"}, files: []tfile{{path: "share/c/d/e", data: "c"}}}),
+	}
+}

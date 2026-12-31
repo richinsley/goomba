@@ -23,8 +23,88 @@ goomba update -n demo --all                 # keep it fresh
   environment while installing is Python itself, to byte-compile.
 - **It is quick.** Python 3.12 with pip takes about 8 seconds from nothing, and
   micromamba about 15 ([how that was measured](#speed)).
-- **It is a Go library too.** Your program can set up its own Python, without
-  downloading a package manager first.
+- **It is a Go library too.** Your program can [bring its own
+  Python](#give-your-go-program-its-own-python): one file to ship, nothing to
+  install first.
+
+## Give your Go program its own Python
+
+[examples/embed](examples/embed/main.go) is a Go program that computes with
+numpy. The binary holds a Python script and lockfiles, and downloads the packages
+they name. On a bare Debian with no Python, only `ca-certificates` added:
+
+```console
+$ ./embed 3 1 4 1 5 9 2 6       # first run, under 10 seconds: installs Python and numpy
+mean 3.875, std 2.571, median 3.500
+$ ./embed 1 2 3                 # from then on: 0.05 seconds
+mean 2.000, std 0.816, median 2.000
+```
+
+To do the same in your program:
+
+1. Choose the packages. This writes a lockfile for each platform:
+
+   ```sh
+   go get github.com/richinsley/goomba
+   go run github.com/richinsley/goomba/examples/lock ./locks python=3.12 numpy
+   ```
+
+2. Embed `locks/` with `go:embed`.
+3. Call `goomba.Ensure` when the program starts, as `setup` in the
+   [example](examples/embed/main.go) does, and run the Python in it:
+
+   ```go
+   	err = goomba.Ensure(ctx, prefix, lf, goomba.InstallOptions{
+   		PkgsDir:    filepath.Join(cache, "goomba", "pkgs"),
+   		CompilePyc: true,
+   	})
+   ```
+
+What you get:
+
+- **One 12 MB file.** goomba is Go without cgo, so the program cross-compiles
+  like any other, and there is no second executable to download and trust.
+- **Your users get what you tested.** The lockfile names every package by URL and
+  sha256. Nothing is solved on their machine, and a package that differs by one
+  byte is refused.
+- **Any conda package**, not only Python ones: numpy, PyTorch, ffmpeg,
+  compilers.
+- **It copes with real life.** Start four copies at once and one installs while
+  the others wait. Kill it halfway and the next run clears up and starts again.
+- **It keeps to itself.** The library reads no configuration files and no
+  environment variables of its own, so a user's conda setup cannot change the
+  result.
+
+To let users choose the packages instead, one call finds and installs them:
+
+```go
+	lf, err := goomba.Create(ctx, prefix,
+		goomba.LockOptions{
+			Specs:       specs,
+			Channels:    []string{"conda-forge"},
+			RepodataDir: filepath.Join(cache, "goomba", "repodata"),
+			Progress:    progress,
+		},
+		goomba.InstallOptions{
+			PkgsDir:    filepath.Join(cache, "goomba", "pkgs"),
+			CompilePyc: true,
+			Progress:   progress,
+		})
+```
+
+| Start from | To |
+| --- | --- |
+| [examples/embed](examples/embed/main.go) | ship a program with its own Python |
+| [examples/provision](examples/provision/main.go) | do that with pip packages too |
+| [examples/create](examples/create/main.go) | create an environment from specs |
+| [examples/change](examples/change/main.go) | add packages, after showing the plan |
+| [examples/lock](examples/lock/main.go) | lock packages for every platform |
+
+[docs/library.md](docs/library.md) explains them.
+[jumpboot](https://github.com/richinsley/jumpboot) uses goomba this way.
+
+**Working with a coding agent?** Point it at [docs/agents.md](docs/agents.md),
+which has the recipes, the easy mistakes, and when not to use goomba.
 
 ## If you know conda
 
@@ -82,39 +162,9 @@ To remove goomba, delete the program, `~/.goomba` (your environments) and, with
 | macOS, Intel | built, but never run |
 | Windows | not supported |
 
-## Use it from Go
+## What it runs and depends on
 
-```sh
-go get github.com/richinsley/goomba
-```
-
-```go
-	lf, err := goomba.Create(ctx, prefix,
-		goomba.LockOptions{
-			Specs:       specs,
-			Channels:    []string{"conda-forge"},
-			RepodataDir: filepath.Join(cache, "goomba", "repodata"),
-			Progress:    progress,
-		},
-		goomba.InstallOptions{
-			PkgsDir:    filepath.Join(cache, "goomba", "pkgs"),
-			CompilePyc: true,
-			Progress:   progress,
-		})
-```
-
-On an error the installation is rolled back. If the process is killed
-instead, or the rollback cannot finish, `goomba.CheckComplete` reports the
-prefix as incomplete, and `goomba.RemoveIncomplete` cleans it up.
-
-[docs/library.md](docs/library.md) walks through the API with complete
-programs from [examples/](examples).
-
-goomba was built so that Go programs can provision Python without downloading
-and running a package manager.
-[jumpboot](https://github.com/richinsley/jumpboot) uses it that way. The
-library reads no configuration files and no environment variables of its own.
-Besides the new environment's own Python (to byte-compile), it runs only
+Besides the new environment's own Python (to byte-compile), the library runs only
 `nvidia-smi` and `getconf` from fixed system locations (or the `nvidia-smi` you
 name) to detect the machine, and `/usr/bin/codesign` on Apple Silicon.
 
@@ -124,6 +174,7 @@ Besides the standard library, goomba is built from
 
 ## What it does not do
 
+- Run on Windows, or use channels that need a login.
 - Read `environment.yml` or `.condarc` files.
 - Install pip packages. Use `goomba run -n demo python -m pip install`.
 - Run package scripts. The few packages that need one are refused unless you
@@ -146,6 +197,7 @@ packages, so your connection matters.
 | --- | --- |
 | [docs/cli.md](docs/cli.md) | The `goomba` command |
 | [docs/library.md](docs/library.md) | Using goomba from Go, with runnable examples |
+| [docs/agents.md](docs/agents.md) | The same for coding agents: recipes, rules and errors on one page |
 | [docs/compatibility.md](docs/compatibility.md) | Which part of conda goomba supports, and how it differs from micromamba |
 | [docs/transactions.md](docs/transactions.md) | What an installation or a change guarantees, and where the guarantees stop |
 | [docs/failures.md](docs/failures.md) | Errors, what stays locked, what rolls back, retrying, and pip |

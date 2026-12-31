@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/richinsley/goomba/internal/staging"
 	"github.com/richinsley/goomba/link"
 )
 
@@ -29,7 +30,7 @@ type applyEnv struct {
 
 func newApplyEnv(t *testing.T) *applyEnv {
 	t.Helper()
-	if !haveExchange {
+	if !staging.Supported {
 		t.Skip("no directory exchange on this platform")
 	}
 	s := newSpecServer(t)
@@ -300,7 +301,7 @@ func TestApplyChangeFails(t *testing.T) {
 		same(t)
 	})
 	t.Run("not goomba's directory", func(t *testing.T) {
-		dir := filepath.Join(filepath.Dir(e.prefix), stagePrefix+"env")
+		dir := filepath.Join(filepath.Dir(e.prefix), staging.DirPrefix+"env")
 		must(t, os.MkdirAll(filepath.Join(dir, "env"), 0o700))
 		if err := ApplyChange(ctxT(t), e.prefix, update, e.inst); err == nil {
 			t.Error("no error")
@@ -325,37 +326,6 @@ func TestApplyChangeFails(t *testing.T) {
 		t.Errorf("an old plan: %v", err)
 	}
 	e.check(t, "base-2.0", "extra-1.0", "lib-2.0")
-}
-
-// Hard links must not let the change reach the old environment's files.
-func TestLinkTree(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix file modes")
-	}
-	e := newApplyEnv(t)
-	must(t, os.Chmod(filepath.Join(e.prefix, "notes"), 0o500))
-	defer os.Chmod(filepath.Join(e.prefix, "notes"), 0o700)
-	dst := filepath.Join(tempDir(t), "copy")
-	must(t, linkTree(ctxT(t), e.prefix, dst))
-	a, b := treeOf(t, e.prefix), treeOf(t, dst)
-	if len(a) != len(b) {
-		t.Errorf("%d entries, copy has %d", len(a), len(b))
-	}
-	for p, v := range a {
-		if b[p] != v {
-			t.Errorf("%s: %q, copy %q", p, v, b[p])
-		}
-	}
-	x, err := os.Stat(filepath.Join(e.prefix, "conda-meta", "history"))
-	must(t, err)
-	y, err := os.Stat(filepath.Join(dst, "conda-meta", "history"))
-	must(t, err)
-	if os.SameFile(x, y) {
-		t.Error("the history is shared, and it is appended to in place")
-	}
-	if !y.ModTime().Equal(x.ModTime()) || y.Mode() != x.Mode() {
-		t.Error("the history's copy differs")
-	}
 }
 
 const applyKillArg = "goomba-apply-kill"
@@ -388,7 +358,7 @@ func TestApplyKilled(t *testing.T) {
 	if len(flag.Args()) > 0 {
 		t.Skip("in a helper process")
 	}
-	if !haveExchange {
+	if !staging.Supported {
 		t.Skip("no directory exchange on this platform")
 	}
 	for _, name := range []string{"copied", "unlinked", "linked", "compiled", "recorded", "ready", "exchanged"} {
@@ -405,7 +375,7 @@ func TestApplyKilled(t *testing.T) {
 			prefix, _, _ := strings.Cut(rest, "\n")
 			e := &applyEnv{prefix: prefix, inst: InstallOptions{PkgsDir: filepath.Join(tempDir(t), "pkgs")}}
 
-			if _, err := os.Lstat(filepath.Join(filepath.Dir(prefix), stagePrefix+"env")); err != nil {
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(prefix), staging.DirPrefix+"env")); err != nil {
 				t.Errorf("the kill left nothing beside the environment: %v", err)
 			}
 			must(t, CheckComplete(prefix))
@@ -453,5 +423,36 @@ func TestRemoveEnvironment(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(other, "a.jpg")); err != nil {
 		t.Error(err)
+	}
+}
+
+// Hard links must not let the change reach the old environment's files.
+func TestLinkTree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix file modes")
+	}
+	e := newApplyEnv(t)
+	must(t, os.Chmod(filepath.Join(e.prefix, "notes"), 0o500))
+	defer os.Chmod(filepath.Join(e.prefix, "notes"), 0o700)
+	dst := filepath.Join(tempDir(t), "copy")
+	must(t, staging.LinkTree(ctxT(t), e.prefix, dst))
+	a, b := treeOf(t, e.prefix), treeOf(t, dst)
+	if len(a) != len(b) {
+		t.Errorf("%d entries, copy has %d", len(a), len(b))
+	}
+	for p, v := range a {
+		if b[p] != v {
+			t.Errorf("%s: %q, copy %q", p, v, b[p])
+		}
+	}
+	x, err := os.Stat(filepath.Join(e.prefix, "conda-meta", "history"))
+	must(t, err)
+	y, err := os.Stat(filepath.Join(dst, "conda-meta", "history"))
+	must(t, err)
+	if os.SameFile(x, y) {
+		t.Error("the history is shared, and it is appended to in place")
+	}
+	if !y.ModTime().Equal(x.ModTime()) || y.Mode() != x.Mode() {
+		t.Error("the history's copy differs")
 	}
 }

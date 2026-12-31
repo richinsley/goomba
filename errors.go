@@ -4,16 +4,17 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/richinsley/goomba/internal/envdir"
+	"github.com/richinsley/goomba/internal/pycompile"
 	"github.com/richinsley/goomba/internal/rmtree"
 	"github.com/richinsley/goomba/internal/safedir"
 	"github.com/richinsley/goomba/link"
 )
 
 // Sentinel errors returned (wrapped) by InstallLock, Lock, Create,
-// CheckComplete and RemoveIncomplete. Test for them with errors.Is. Errors from the packages
-// InstallLock builds on (lock, fetch, archive, link, virtual) are wrapped
-// unchanged, so their sentinels work
-// too: lock.ErrInvalid for a lockfile that fails validation, the fetch
+// CheckComplete and RemoveIncomplete. Test for them with errors.Is. Errors
+// from the packages InstallLock builds on (lock, fetch, archive, link,
+// virtual) are wrapped unchanged, so their sentinels work too: lock.ErrInvalid for a lockfile that fails validation, the fetch
 // error types for downloads, link.ErrLinkScript and link.ErrUnsafePath for
 // refused package contents, context.Canceled after cancellation.
 var (
@@ -36,7 +37,7 @@ var (
 
 	// ErrPrefixNotEmpty reports a prefix that exists and is not an empty
 	// directory.
-	ErrPrefixNotEmpty = errors.New("prefix exists and is not an empty directory")
+	ErrPrefixNotEmpty = envdir.ErrNotEmpty
 
 	// ErrUnsafePrefix reports a prefix that another user could change or
 	// redirect (on Unix): an existing prefix directory that does not belong
@@ -44,11 +45,11 @@ var (
 	// the way to it that another user owns or may write (unless sticky), or
 	// a symlink on the way to it in a directory others may write (in a
 	// sticky one: a symlink of another user's).
-	ErrUnsafePrefix = errors.New("prefix is not private to the current user")
+	ErrUnsafePrefix = envdir.ErrUnsafe
 
 	// ErrPrefixLocked reports a prefix locked by another installation, in
 	// this process or another.
-	ErrPrefixLocked = errors.New("prefix is locked by another process")
+	ErrPrefixLocked = envdir.ErrLocked
 
 	// ErrIncomplete reports, from CheckComplete, a prefix that holds an
 	// interrupted goomba installation: its conda-meta/.goomba-incomplete
@@ -56,7 +57,7 @@ var (
 	// installation that wrote it ended without finishing or rolling back
 	// (it was killed, or the machine went down). goomba never resumes one:
 	// the prefix must be removed before anything is installed there again.
-	ErrIncomplete = errors.New("prefix holds an interrupted installation")
+	ErrIncomplete = envdir.ErrIncomplete
 
 	// ErrClobber reports two packages of one transaction that install the
 	// same path. The error is a *ClobberError.
@@ -66,14 +67,14 @@ var (
 	// not be run to byte-compile noarch: python packages, or died abnormally.
 	// A compilation that merely fails for some files is not an error, as in
 	// micromamba.
-	ErrCompilePyc = errors.New("python byte-compilation failed")
+	ErrCompilePyc = pycompile.ErrFailed
 
 	// ErrNotIncomplete reports, from RemoveIncomplete, a prefix that holds
 	// no interrupted installation, so nothing was removed. The error also
 	// wraps fs.ErrNotExist when the prefix is not an environment at all (an
 	// empty directory, or one without conda-meta or a history); without
 	// it, the prefix holds a finished environment.
-	ErrNotIncomplete = errors.New("prefix holds no interrupted installation")
+	ErrNotIncomplete = envdir.ErrNotIncomplete
 
 	// ErrChanged reports, from ApplyChange, an environment that is no longer
 	// what the change was planned for, or that something else changed while

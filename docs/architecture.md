@@ -45,9 +45,9 @@ second jumpboot backend, alongside micromamba.
   names, not that those bytes are safe.
 - **TLS to the channel, when resolving.** Installing from a lockfile relies
   on the hashes alone.
-- **The Go toolchain and four modules:** `klauspost/compress` (zstd),
-  `vmihailenco/msgpack` with its `vmihailenco/tagparser` (sharded
-  indexes), and `golang.org/x/sys` (file locks and `*at` system calls).
+- **The Go toolchain and two modules:** `klauspost/compress` (zstd) and
+  `golang.org/x/sys` (file locks and `*at` system calls). The tests also use
+  `vmihailenco/msgpack`.
 - **Nothing pip installs.** goomba never sees pip or PyPI.
 
 ## Resolve, then install
@@ -91,10 +91,23 @@ and calls `InstallLock` at runtime.
 | `fetch` | Downloads verified by sha256 and size into a content-addressed cache, under file locks | libmamba `package_fetcher.cpp` |
 | `archive` | Unpacking `.conda` and `.tar.bz2`, refusing entries that would escape | libmamba `package_handling.cpp` |
 | `link` | Installing one unpacked package: files, prefix rewriting, noarch python, entry points, conda-meta | libmamba `link.cpp` |
-| `goomba` | `Lock`, `InstallLock`, `Create`, `CheckComplete`, `RemoveIncomplete`: the transaction around everything above | — |
+| `goomba` | `Lock`, `InstallLock`, `Create`, `PlanUpdate`, `PlanRemove`, `ApplyChange`, `Ensure`, `CheckComplete`, `RemoveIncomplete` and a few more: the transactions around everything above | — |
 | `cmd/goomba` | The command line | — |
 
-Three internal packages hold the shared safety rules:
+The root directory holds the public API and the two transactions, a file per
+subject (`lock.go`, `install.go`, `change.go`, `apply.go`, `status.go`), each
+with its tests beside it. What they are built from is in `internal/`:
+
+- **`internal/envdir`** takes, locks, checks and removes environment
+  directories, and keeps the incomplete marker.
+- **`internal/linkplan`** orders packages for linking with `dag`, and breaks
+  dependency cycles.
+- **`internal/pycompile`** runs the environment's Python to byte-compile.
+- **`internal/envcheck`** checks the finished tree's symlinks and interpreter.
+- **`internal/staging`** copies an environment beside itself, and exchanges the
+  two.
+
+Three more internal packages hold the shared safety rules:
 
 - **`internal/safedir`** resolves paths one component at a time. It refuses
   directories that another user could change, and follows symlinks only
@@ -181,6 +194,9 @@ must succeed before the next starts.
 A failure at any step rolls back. [transactions.md](transactions.md) has the
 guarantees.
 
+`ApplyChange` does the same work on a copy of an existing environment, made beside
+it, and then exchanges the two directories in one step.
+
 ### Link order
 
 Conda dependency graphs have cycles. rattler's test data, for example, has
@@ -233,7 +249,7 @@ before the environment changes.
 
 | Risk | Control | Package |
 | --- | --- | --- |
-| A swapped package manager | No package manager is downloaded or run; goomba is Go source with four pinned modules | — |
+| A swapped package manager | No package manager is downloaded or run; goomba is Go source with two pinned modules | — |
 | A package altered in transit or on a mirror | sha256 and size checked before unpacking, against the lockfile or the index | `fetch` |
 | A swapped shard | Each shard must match the sha256 listed in the shard index, which is fetched over TLS | `repodata` |
 | An archive that escapes its directory | Absolute paths, `..`, devices, hard links and symlinks that leave the package are refused, with nothing left on disk | `archive` |

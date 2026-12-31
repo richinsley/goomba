@@ -17,11 +17,14 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/richinsley/goomba/fetch"
+	"github.com/richinsley/goomba/internal/envcheck"
+	"github.com/richinsley/goomba/internal/envdir"
+	"github.com/richinsley/goomba/internal/linkplan"
+	"github.com/richinsley/goomba/internal/pycompile"
 	"github.com/richinsley/goomba/internal/safedir"
 	"github.com/richinsley/goomba/link"
 	"github.com/richinsley/goomba/lock"
@@ -96,99 +99,6 @@ type InstallOptions struct {
 	// panics, the transaction is rolled back and the panic continues on
 	// the caller's goroutine.
 	BeforeCommit func(ctx context.Context, prefix string) error
-}
-
-// EventKind tells what an Event reports.
-type EventKind int
-
-// Event kinds, in the order an installation emits them.
-const (
-	// EventFetched: a package archive is in the cache, verified and
-	// extracted. Done counts the packages fetched so far, Total all of
-	// them.
-	EventFetched EventKind = iota + 1
-	// EventLinked: a package was linked into the prefix. Done counts the
-	// packages linked so far, Total all of them.
-	EventLinked
-	// EventCompiling: byte-compilation of Total source files starts; Done
-	// is 0.
-	EventCompiling
-	// EventCompiled: byte-compilation finished; Done is the number of .pyc
-	// files present afterwards, Total the number of sources. Done < Total
-	// means some sources did not compile (micromamba ignores that too).
-	EventCompiled
-	// EventDone: the environment is complete. Done and Total are the number
-	// of packages.
-	EventDone
-
-	// The kinds below report Lock (and the resolve step of Create), which
-	// runs before an installation: EventRepodata for each channel, then
-	// EventSolving, again both for a retry, then EventSolved.
-
-	// EventRepodata: the index of a channel is open (its shard indexes, or
-	// its full repodata.json, for the platform and noarch). Channel is its
-	// URL and Prefilter the python-minor prefilter it was loaded with;
-	// Done counts the channels open so far in this attempt, Total all of
-	// them.
-	EventRepodata
-	// EventSolving: a solve starts. Prefilter is the python minor series
-	// ("3.11") whose incompatible records were dropped while loading, or
-	// "" for none; Done is the attempt, 1, or 2 for the retry without the
-	// prefilter after the first was unsolvable; Total is the number of
-	// attempts the request may take (2 with a prefilter, else 1).
-	EventSolving
-	// EventSolved: the solve succeeded. Prefilter tells which attempt it
-	// was (as for EventSolving); Done and Total are the number of packages
-	// in the solution.
-	EventSolved
-
-	// EventBeforeCommit: InstallLock is about to call
-	// InstallOptions.BeforeCommit (only when it is set); it comes after
-	// EventCompiled and before EventDone. Done and Total are the number of
-	// packages. (It was added last, so the other kinds keep their values.)
-	EventBeforeCommit
-)
-
-// String returns the kind's name, e.g. "fetched".
-func (k EventKind) String() string {
-	switch k {
-	case EventFetched:
-		return "fetched"
-	case EventLinked:
-		return "linked"
-	case EventCompiling:
-		return "compiling"
-	case EventCompiled:
-		return "compiled"
-	case EventDone:
-		return "done"
-	case EventRepodata:
-		return "repodata"
-	case EventSolving:
-		return "solving"
-	case EventSolved:
-		return "solved"
-	case EventBeforeCommit:
-		return "before-commit"
-	}
-	return fmt.Sprintf("EventKind(%d)", int(k))
-}
-
-// Event reports progress of InstallLock, Lock or Create. It is a plain
-// value.
-type Event struct {
-	// Kind is what happened.
-	Kind EventKind
-	// Package is the package concerned, "name-version-build", or "" for
-	// events about the whole transaction.
-	Package string
-	// Channel is the channel URL of an EventRepodata, otherwise "".
-	Channel string
-	// Prefilter is the python-minor prefilter of an EventRepodata,
-	// EventSolving or EventSolved ("3.11", or "" for none), otherwise "".
-	Prefilter string
-	// Done and Total measure progress; their unit depends on Kind.
-	Done, Total int64
 }
 
 // InstallLock creates prefix (which must not exist, or be an empty
@@ -354,7 +264,7 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 
 	recs := lf.Records()
 	slices.SortFunc(recs, func(a, b *record.PackageRecord) int { return cmp.Compare(a.Name, b.Name) })
-	sc, err := scanSpecs(recs)
+	sc, err := linkplan.ScanSpecs(recs)
 	if err != nil {
 		return err
 	}
@@ -375,7 +285,7 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 	}
 
 	// 3. Plan.
-	plan, err := planInstall(recs, sc)
+	plan, err := linkplan.New(recs, sc)
 	if err != nil {
 		return err
 	}
@@ -390,7 +300,7 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 			}
 		}
 	}
-	if err := checkPrefixFree(prefix); err != nil {
+	if err := envdir.CheckFree(prefix); err != nil {
 		return err
 	}
 	dists := make([]string, len(recs))
@@ -454,14 +364,14 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 	}
 
 	// 6. Prefix.
-	tx, err := openPrefix(prefix)
+	tx, err := envdir.Open(prefix)
 	if err != nil {
 		return err
 	}
 	committed := false
 	defer func() {
 		if !committed { // an error, or a panic unwinding
-			if rerr := tx.rollback(); rerr != nil && err != nil {
+			if rerr := tx.Rollback(); rerr != nil && err != nil {
 				err = errors.Join(err, rerr)
 			}
 		}
@@ -471,7 +381,7 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 	insts := make([]*link.Installed, len(recs))
 	var order []int
 	var linked atomic.Int64
-	for _, layer := range plan.layers {
+	for _, layer := range plan.Layers {
 		err = runBounded(ctx, len(layer), conc, func(ctx context.Context, k int) error {
 			i := layer[k]
 			inst, err := link.Link(ctx, dirs[i], recs[i], linkOptions(i))
@@ -492,12 +402,12 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 		}
 		order = append(order, layer...)
 	}
-	if err = verifySymlinks(ctx, prefix); err != nil {
+	if err = envcheck.Symlinks(ctx, prefix); err != nil {
 		return err
 	}
 	// Symlink digests once every package is in place, so they do not
 	// depend on which package of a layer was linked first.
-	if err = rehashSymlinks(ctx, prefix, insts); err != nil {
+	if err = envcheck.RehashSymlinks(ctx, prefix, insts); err != nil {
 		return err
 	}
 
@@ -512,14 +422,14 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 			if err = ctx.Err(); err != nil {
 				return err
 			}
-			if err = verifyInterpreter(prefix, py, dirs, insts); err != nil {
+			if err = envcheck.Interpreter(prefix, py, dirs, insts); err != nil {
 				return err
 			}
-			res, err := compilePyc(ctx, prefix, prefix, py, sources, conc)
+			res, err := pycompile.Compile(ctx, prefix, prefix, py, sources, conc)
 			if err != nil {
 				return err
 			}
-			emit(Event{Kind: EventCompiled, Done: int64(res.compiled), Total: int64(res.total)})
+			emit(Event{Kind: EventCompiled, Done: int64(res.Compiled), Total: int64(res.Total)})
 		}
 	}
 
@@ -567,7 +477,7 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 			return err
 		}
 	}
-	if err = tx.commit(); err != nil {
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	committed = true
@@ -607,9 +517,9 @@ func checkInstall(prefix string, opt InstallOptions) (resolved, cmd string, err 
 		return "", "", fmt.Errorf("goomba: %w: empty prefix", ErrInvalidOptions)
 	}
 	if resolved, err = safedir.ResolvePath(prefix); err != nil {
-		return "", "", prefixError(prefix, err)
+		return "", "", envdir.WrapError(prefix, err)
 	}
-	if inside, err := within(opt.PkgsDir, resolved); err != nil {
+	if inside, err := envcheck.Within(opt.PkgsDir, resolved); err != nil {
 		return "", "", fmt.Errorf("goomba: %w", err)
 	} else if inside {
 		return "", "", fmt.Errorf("goomba: %w: package cache %s is inside the prefix %s", ErrInvalidOptions, opt.PkgsDir, resolved)
@@ -622,15 +532,6 @@ func checkInstall(prefix string, opt InstallOptions) (resolved, cmd string, err 
 		return "", "", fmt.Errorf("goomba: prefix %q contains a line break", resolved)
 	}
 	return resolved, cmd, nil
-}
-
-// prefixError wraps an error about the prefix p: a safedir refusal as
-// ErrUnsafePrefix.
-func prefixError(p string, err error) error {
-	if errors.Is(err, safedir.ErrUnsafe) {
-		return fmt.Errorf("goomba: %w: %w", ErrUnsafePrefix, err)
-	}
-	return fmt.Errorf("goomba: prefix %s: %w", p, err)
 }
 
 // ValidateInstall reports the errors InstallLock (and Create) would return
@@ -671,14 +572,14 @@ func ValidateInstall(prefix string, opt InstallOptions) error {
 			return err
 		}
 	}
-	if err := checkPrefixFree(resolved); err != nil {
+	if err := envdir.CheckFree(resolved); err != nil {
 		return err
 	}
 	// An existing (empty) prefix must be the user's own directory, as
-	// openPrefix requires.
+	// envdir.Open requires.
 	if fi, err := os.Lstat(resolved); err == nil {
 		if err := safedir.CheckOwnDir(resolved, fi); err != nil {
-			return prefixError(resolved, err)
+			return envdir.WrapError(resolved, err)
 		}
 	}
 	return nil
@@ -707,64 +608,6 @@ func checkPkgsDir(dir string) error {
 		return fmt.Errorf("goomba: package cache %s: %w", dir, err)
 	}
 	return nil
-}
-
-// progressPanic holds a value a Progress callback panicked with.
-type progressPanic struct{ value any }
-
-// errAborted is the cancellation cause runBounded gives the tasks still
-// running after one failed.
-var errAborted = errors.New("aborted after another task failed")
-
-// runBounded runs fn(ctx, i) for every i in [0, n), at most limit at a time.
-// The first failure cancels the context of the others and stops launching
-// new ones. It returns ctx's error if ctx was cancelled, and otherwise the
-// error of the lowest i that failed for a reason of its own (not the
-// cancellation), so that the error reported does not depend on timing.
-func runBounded(ctx context.Context, n, limit int, fn func(ctx context.Context, i int) error) error {
-	inner, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	errs := make([]error, n)
-	sem := make(chan struct{}, max(limit, 1))
-	var wg sync.WaitGroup
-launch:
-	for i := range n {
-		select {
-		case sem <- struct{}{}:
-		case <-inner.Done():
-			break launch
-		}
-		if inner.Err() != nil {
-			<-sem
-			break
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			if err := fn(inner, i); err != nil {
-				errs[i] = err
-				cancel(errAborted)
-			}
-		}()
-	}
-	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	var first error
-	for _, err := range errs {
-		if err == nil {
-			continue
-		}
-		if first == nil {
-			first = err
-		}
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, errAborted) {
-			return err
-		}
-	}
-	return first
 }
 
 // dropGroupWrite takes group and other write permission off the regular

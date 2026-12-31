@@ -220,9 +220,10 @@ is cleaned up as a whole.
 ### What a finished environment holds
 
 - **Contents are not compared.** `CheckComplete` says that a prefix holds a
-  finished environment, not which packages. It does not compare them with
-  any lockfile. A program that ships a new lockfile needs a new prefix, for
-  example one named after the lockfile's hash.
+  finished environment, not which packages. `Ensure` compares the names,
+  versions and builds of the conda packages with its lockfile, but no files. A
+  program that ships a new lockfile needs a new prefix, for example one named
+  after the lockfile's hash.
 - **Files are hard links into the package cache**, as with micromamba.
   Editing one in place, rather than replacing it, also changes the cached
   copy and every environment installed from it later.

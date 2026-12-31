@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.3.0
+
+A Go program can now bring its own Python with one call.
+
+- New: `Ensure` makes sure that an environment holds a lockfile's packages. It
+  reuses it, waits for another process that is installing it, clears up after one
+  that was killed, or installs it. With it come `ErrMismatch` and `EventWaiting`.
+
+- The source is easier to find your way in: what the transactions are built
+  from moved from the root package to packages below `internal/`. Every import
+  path, the API and all messages are unchanged.
+- Two new examples: `examples/embed`, a Go program that brings its own Python,
+  and `examples/change`, which plans and applies a change. `docs/agents.md` is a
+  one-page guide for coding agents, and the API reference has examples.
+- Fixed: `PlanUpdate` and `PlanRemove` refused a relative prefix, which the rest
+  of the API accepts.
+
 ## v0.2.0
 
 goomba is now a tool for everyday use, not only for creating environments.
