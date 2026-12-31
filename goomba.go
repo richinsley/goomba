@@ -1,6 +1,22 @@
-// Package goomba creates and manages conda environments in pure Go: it
-// resolves match specs to lockfiles and installs lockfiles into prefixes,
-// with no micromamba or conda binary involved.
+// Package goomba creates and changes conda environments in pure Go, so that a
+// program can bring its own Python, or any other conda package, with no
+// conda, micromamba or Python on the machine.
+//
+//   - Create makes an environment from match specs such as "python=3.12".
+//   - Lock and InstallLock are its two halves: the lockfile between them names
+//     every package by URL and sha256, and can be reviewed, shipped and
+//     installed elsewhere without solving again.
+//   - PlanUpdate and PlanRemove work out a change to an environment, and
+//     ApplyChange carries it out.
+//   - CheckComplete tells whether an environment is ready to use, and
+//     RemoveIncomplete clears up after an installation that was killed.
+//
+// An environment is never left half made or half changed without
+// CheckComplete saying so, and no archive is unpacked before its sha256 is
+// verified. The programs in the examples directory of the repository are
+// complete and meant to be copied, and docs/library.md there explains them.
+//
+// # Resolving and installing
 //
 // Lock resolves match specs against conda channels into a lockfile: it
 // opens the channels' indexes with package repodata (sharded when the
@@ -45,6 +61,8 @@
 //   - two packages installing the same path are an error (micromamba warns
 //     and overwrites), and so are dependencies on virtual packages the host
 //     lacks (micromamba does not check them for explicit installs).
+//
+// # Settings and processes
 //
 // The package keeps no global state and reads no environment variables or
 // configuration files of its own: everything comes from LockOptions and

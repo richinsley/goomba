@@ -1,6 +1,6 @@
 # Failures and retries
 
-What happens to a prefix when creating an environment fails, what stays
+What happens to a prefix when creating or changing an environment fails, what stays
 locked, and what a caller has to handle itself. The guarantees behind this
 page are in [transactions.md](transactions.md).
 
@@ -27,6 +27,8 @@ page are in [transactions.md](transactions.md).
   `CheckComplete` then reports `ErrIncomplete`, and the prefix must be
   removed before anything is installed there again. goomba never resumes an
   installation.
+- **A change that fails leaves the old environment**, finished and usable. See
+  [below](#changing-an-environment).
 - **The package cache is always kept**, so a retry does not download again.
 - **goomba never waits for another installer.** It fails with
   `ErrPrefixLocked`; the caller decides whether to wait.
@@ -39,7 +41,9 @@ page are in [transactions.md](transactions.md).
 | `InstallLock` checks and downloads | none; the prefix is not taken yet |
 | `InstallLock` from taking the prefix to the commit, including linking, byte-compilation and `BeforeCommit` | exclusive |
 | rollback after a failure | exclusive, until the prefix is empty or removed, or the rollback gives up |
-| `RemoveIncomplete` | exclusive |
+| `PlanUpdate`, `PlanRemove` | none, but for the moment `CheckComplete` takes |
+| `ApplyChange` | exclusive |
+| `RemoveIncomplete`, `RemoveEnvironment` | exclusive |
 | `CheckComplete` | shared, for a moment |
 | after `InstallLock` returns, or the process dies | none |
 
@@ -116,6 +120,22 @@ finish).
 | `context.Canceled`, `context.DeadlineExceeded` | everything that takes a ctx | Retry, with a longer deadline if it timed out. |
 | `goomba: before commit: ...` | InstallLock, Create | Your `BeforeCommit` hook failed. The error wraps the hook's own error. |
 
+### Changing an environment
+
+`PlanUpdate` fails as `Lock` does, and `ApplyChange` with the errors above for
+downloads and packages. These are their own. Except for `ErrOldNotRemoved`, the
+environment is as it was, and finished.
+
+| Error | From | What to do |
+| --- | --- | --- |
+| `ErrChanged` | ApplyChange | The environment is not the one the plan was made for, or something wrote into it meanwhile. Plan again. |
+| `ErrOldNotRemoved` | ApplyChange | The change was made. The previous environment, moved aside, could not be deleted; the error names the directory. The next change removes it, or you can. |
+| `ErrNotInstalled` | PlanUpdate, PlanRemove | A package to update or remove is not in the environment. |
+| `*RequiredError` (`ErrRequired`) | PlanRemove | A package that was asked for needs the one to remove. Its `By` names them. Pass `cascade` to remove those too. |
+| `link.ErrExists` | ApplyChange | A new package needs the path of a file no package installed. Move that file. |
+| `ErrMountPoint` | ApplyChange | The environment is a mount point or holds one. |
+| `errors.ErrUnsupported` | ApplyChange | The file system cannot exchange two directories. Create a new environment instead. |
+
 ## Recovering an incomplete prefix
 
 `ErrIncomplete` means a goomba process died while installing or rolling
@@ -143,13 +163,17 @@ back, or a rollback could not finish, and nobody holds the prefix lock.
   - **A symlinked prefix is kept, emptied.** If the path you gave reached
     the prefix through a symlink, the directory is emptied and kept, so the
     symlink still leads somewhere `InstallLock` can fill.
-- **From the shell:** the CLI has no remove command.
+- **From the shell:** `goomba env remove -p PREFIX --yes` (or `-n NAME`) does
+  the same.
   - `goomba list -p PREFIX` warns when a prefix is incomplete, and says
     whether a goomba process is working on it right now.
   - `goomba lock --from-prefix` refuses an incomplete prefix.
-  - Make sure no process is still working on it, then delete the directory.
+  - Make sure no process is still working on it before you remove it.
 
 ## A retry loop
+
+If the prefix is a directory only your program uses,
+[examples/embed](../examples/embed/main.go) has a shorter one.
 
 A program that provisions its own environment at runtime has to handle
 every state of the prefix, including other copies of itself doing the same
@@ -243,7 +267,7 @@ func foreign(prefix string) bool {
 It reuses whatever finished environment it finds, without comparing it with
 the lockfile, so each lockfile needs its own prefix.
 
-These cases were run against the release candidate with this program:
+These cases were tested with this program:
 
 - a fresh install;
 - reuse of a finished environment;
@@ -339,10 +363,10 @@ If you run pip after `InstallLock` returns instead:
   - the byte-compiling interpreter is killed;
   - the transaction rolls back before `InstallLock` returns.
 - **The CLI's limits:**
-  - `--timeout` (10 minutes by default) covers everything `create` and
-    `lock` do: detecting virtual packages, resolving, downloading and
-    installing. That includes `create --lock`. Raise it for large
-    environments on slow links.
+  - `--timeout` (10 minutes by default) covers everything `create`,
+    `install`, `update`, `search` and `lock` do: detecting virtual
+    packages, resolving, downloading and installing. That includes
+    `create --lock`. Raise it for large environments on slow links.
   - SIGINT, SIGTERM and SIGHUP cancel the command, and an interrupted create
     rolls back.
   - More signals during the rollback are ignored, so a second Ctrl-C does

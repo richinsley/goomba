@@ -1,5 +1,8 @@
 # goomba — guide for implementing agents
 
+**Using goomba in another program?** Read [docs/agents.md](docs/agents.md). This
+file is for working on goomba itself.
+
 goomba replaces micromamba with pure Go: it resolves conda match specs to
 lockfiles and installs lockfiles into environment prefixes. The design is
 summarised in `docs/architecture.md`; your brief in `docs/briefs/` restates
@@ -28,7 +31,7 @@ Work only in the git worktree your prompt names, on its branch. Commit there
 with clear messages; never push, never merge, never touch other worktrees.
 End every commit message with:
 
-    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 ## Rules
 

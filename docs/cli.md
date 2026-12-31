@@ -354,7 +354,7 @@ goomba create --lock cpu.lock.json --virtual-from-lock -p ./env-c
 
 ## Time limits and interruption
 
-- **`--timeout`.** `create` (with SPECs or `--lock`) and `lock` with SPECs
+- **`--timeout`.** `create`, `install`, `update`, `search` and `lock` with SPECs
   must finish within `--timeout`, 10 minutes by default. It covers
   everything: detecting virtual packages, resolving, downloading and
   installing. A hostile channel could otherwise keep the solver busy for
@@ -370,8 +370,9 @@ goomba create --lock cpu.lock.json --virtual-from-lock -p ./env-c
   Further signals during the rollback are ignored. SIGPIPE is ignored too,
   so a closed output pipe cannot kill goomba halfway through.
 - **A killed goomba** (SIGKILL, OOM) leaves an incomplete prefix. `list`
-  warns about it, and `lock --from-prefix` refuses it. Make sure no goomba
-  process, and nothing it started, is still working on it, then delete it.
+  warns about it, and `lock --from-prefix` refuses it. Make sure nothing goomba
+  started is still working on it, then remove it with `goomba env remove`.
+  A killed `install`, `update` or `remove` leaves the environment usable.
   See [failures.md](failures.md).
 
 ## Environment variables
