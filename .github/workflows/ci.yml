@@ -35,6 +35,11 @@ jobs:
             go: '1.25.7'
           - os: macos-15
             go: '1.25.7'
+          # What releases are built with (release.yml).
+          - os: ubuntu-24.04
+            go: '1.27.5'
+          - os: macos-15
+            go: '1.27.5'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

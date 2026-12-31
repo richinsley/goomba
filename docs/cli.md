@@ -1,15 +1,15 @@
 # The goomba command
 
-`goomba` creates conda environments from match specs or from lockfiles,
-writes lockfiles, and lists environments. It has no configuration files.
+`goomba` creates conda environments, changes them, and runs programs in them.
+It also writes lockfiles, and installs exactly what they list. It has no
+configuration files.
 
 ```sh
-go install github.com/richinsley/goomba/cmd/goomba@latest
+curl -fsSL https://github.com/richinsley/goomba/releases/latest/download/install.sh | sh
 ```
 
-goomba needs Go 1.24 or later to build. It runs on Linux and on
-Apple Silicon, where testing against micromamba has been lighter. See
-[compatibility.md](compatibility.md#platforms).
+The [README](../README.md#install) has other ways to install it, and
+[compatibility.md](compatibility.md#platforms) the systems it runs on.
 
 ## Commands
 

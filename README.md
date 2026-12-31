@@ -1,99 +1,92 @@
 # goomba
 
-goomba creates conda environments in pure Go, without micromamba or conda.
-It resolves match specs against conda channels into a lockfile, and installs
-a lockfile into an environment, verifying every package against its sha256.
-It can also install into, update and remove packages from an environment. It works as a Go library and as a command.
+**Conda environments from one small program, or from inside your own Go
+program.** No Python, conda or micromamba needed, and no root.
 
 ```sh
-goomba create -p ./py312 python=3.12 pip
-./py312/bin/python -c 'import ssl, sqlite3; print("ok")'
+curl -fsSL https://github.com/richinsley/goomba/releases/latest/download/install.sh | sh
 ```
-
-Everyday use looks like conda or micromamba:
 
 ```sh
-goomba create -n demo python=3.12 pip
-goomba install -n demo numpy
-goomba update -n demo --all
-goomba run -n demo python -c 'import numpy; print(numpy.__version__)'
-goomba env list
+goomba create -n demo python=3.12 pip       # make an environment
+goomba install -n demo numpy pandas         # add to it
+goomba run -n demo python script.py         # use it
+goomba update -n demo --all                 # keep it fresh
 ```
 
-[docs/cli.md](docs/cli.md) has the rest: `activate`, `remove`, `search`,
-`lock` and others.
+- **It cannot leave an environment half changed.** `install`, `update` and
+  `remove` build the new environment beside the old one and swap them in one
+  step. Kill goomba at any moment and you have the old one or the new one.
+- **It verifies everything.** Every package is checked against its sha256
+  before it is unpacked. There is no switch to turn that off.
+- **It does not run package scripts.** The only program it runs from an
+  environment while installing is Python itself, to byte-compile.
+- **It is quick.** Python 3.12 with pip takes about 8 seconds from nothing, and
+  micromamba about 15 ([how that was measured](#speed)).
+- **It is a Go library too.** Your program can set up its own Python, without
+  downloading a package manager first.
 
-goomba was built so that Go programs can provision Python without
-downloading and running a package manager. The resolver and installer are
-compiled into the program:
+## If you know conda
 
-- **No executable is fetched.** goomba downloads channel indexes and package
-  archives only. Besides the new environment's own Python (to
-  byte-compile), it runs only `nvidia-smi` and `getconf` from fixed system
-  locations (or the `nvidia-smi` you name) to detect the machine, and
-  `/usr/bin/codesign` on Apple Silicon.
-- **No host settings.** The library reads no conda config files and no
-  environment variables of its own.
-- **Verified packages.** Every archive is checked against its sha256 before
-  it is unpacked.
-- **No package scripts.** goomba never runs them.
+| You want to | goomba |
+| --- | --- |
+| create an environment | `goomba create -n demo python=3.12` |
+| add, update, remove packages | `goomba install`, `update`, `remove` |
+| see what would change first | the same, with `--dry-run` |
+| run a program in it | `goomba run -n demo python` |
+| activate it | `goomba activate demo`, after [one line in your shell's startup file](docs/cli.md#use-an-environment) |
+| list environments, packages | `goomba env list`, `goomba list -n demo` |
+| delete an environment | `goomba env remove -n demo --yes` |
+| look for a package | `goomba search 'python=3.14'` |
+| pin everything, and install exactly that elsewhere | `goomba lock -o demo.lock.json python=3.12`, then `goomba create -n demo --lock demo.lock.json` |
 
-[jumpboot](https://github.com/richinsley/jumpboot) uses goomba as one of its
-two backends, next to micromamba.
+Packages come from conda-forge unless you say otherwise with `-c`. goomba
+does not ask before it installs. It keeps other packages as they are, and
+refuses to break one you asked for.
 
-## Status
+It works on environments micromamba made as well, if they record each
+package's sha256 (all but those made from an explicit file).
 
-goomba creates new environments from conda-forge and other https channels
-on Linux. linux-64 is tested end to end, including file-for-file
-comparisons with micromamba 2.2.0. On Apple Silicon, the test suite
-passes, and two environments (`python=3.12 pip`, and Python 3.11 with ffmpeg
-and opencv) were compared by hand with micromamba 2.2.0's and matched; see
-[docs/compatibility.md](docs/compatibility.md#platforms). Intel macOS has not been runtime-tested.
-Windows is not supported.
-
-It does not:
-
-- run package scripts (activation scripts only when you ask for it);
-- install pip packages.
-
-[docs/compatibility.md](docs/compatibility.md) lists exactly what is
-supported.
+[docs/cli.md](docs/cli.md) describes every command.
 
 ## Install
 
-The command:
+The script at the top puts one program into `~/.local/bin`, after checking it
+against the sha256 the script was made with. It changes nothing else.
+`GOOMBA_INSTALL_DIR` names another directory. If you would rather read it
+first:
+
+```sh
+curl -fsSLO https://github.com/richinsley/goomba/releases/latest/download/install.sh
+less install.sh
+sh install.sh
+```
+
+You can also take an archive from the
+[releases](https://github.com/richinsley/goomba/releases)
+([how to verify it](docs/releasing.md#verify-a-release)), or build goomba with
+Go 1.24 or later:
 
 ```sh
 go install github.com/richinsley/goomba/cmd/goomba@latest
 ```
 
-The library:
+To remove goomba, delete the program, `~/.goomba` (your environments) and, with
+`goomba clean --all` beforehand, its caches.
+
+| System | |
+| --- | --- |
+| Linux, x86-64 | tested, including file-for-file comparisons with micromamba 2.2.0 |
+| Linux, ARM64 | tested |
+| macOS, Apple Silicon | tested; compared by hand with micromamba 2.2.0 |
+| macOS, Intel | built, but never run |
+| Windows | not supported |
+
+## Use it from Go
 
 ```sh
 go get github.com/richinsley/goomba
 ```
-
-Both need Go 1.24 or later. Besides the standard library, goomba depends on
-`github.com/klauspost/compress`, `github.com/vmihailenco/msgpack/v5` (with
-its `github.com/vmihailenco/tagparser/v2`) and `golang.org/x/sys`.
-
-## Command line
-
-```sh
-goomba create -p ./demo python=3.12 pip             # solve and install
-goomba lock -o py312.lock.json python=3.12 pip      # solve to a lockfile
-goomba create --lock py312.lock.json -p ./env-a     # install a lockfile
-goomba list -p ./env-a                              # list the packages
-```
-
-- **Channels** default to conda-forge. `-c CHANNEL`, repeatable and highest
-  priority first, replaces it; priority is strict.
-- **Caches** go under your user cache directory, `goomba/pkgs` and
-  `goomba/repodata`.
-
-See [docs/cli.md](docs/cli.md) for every command and flag.
-
-## Go
 
 ```go
 	lf, err := goomba.Create(ctx, prefix,
@@ -117,6 +110,36 @@ prefix as incomplete, and `goomba.RemoveIncomplete` cleans it up.
 [docs/library.md](docs/library.md) walks through the API with complete
 programs from [examples/](examples).
 
+goomba was built so that Go programs can provision Python without downloading
+and running a package manager.
+[jumpboot](https://github.com/richinsley/jumpboot) uses it that way. The
+library reads no configuration files and no environment variables of its own.
+Besides the new environment's own Python (to byte-compile), it runs only
+`nvidia-smi` and `getconf` from fixed system locations (or the `nvidia-smi` you
+name) to detect the machine, and `/usr/bin/codesign` on Apple Silicon.
+
+Besides the standard library, goomba is built from
+`github.com/klauspost/compress` and `golang.org/x/sys`. Its tests also use
+`github.com/vmihailenco/msgpack/v5`.
+
+## What it does not do
+
+- Read `environment.yml` or `.condarc` files.
+- Install pip packages. Use `goomba run -n demo python -m pip install`.
+- Run package scripts. The few packages that need one are refused unless you
+  [allow them](docs/cli.md#packages-with-link-scripts), and activation scripts
+  run only if you ask.
+
+[docs/compatibility.md](docs/compatibility.md) lists exactly what is supported,
+and where goomba differs from micromamba.
+
+## Speed
+
+`create python=3.12 pip` from conda-forge with empty caches, on a MacBook Pro
+with an M5: three runs of each, alternating, took goomba 7.0, 7.7 and 8.7
+seconds and micromamba 2.2.0 15.4, 15.5 and 15.8. That includes downloading the
+packages, so your connection matters.
+
 ## Documentation
 
 | Document | Contents |
@@ -124,9 +147,11 @@ programs from [examples/](examples).
 | [docs/cli.md](docs/cli.md) | The `goomba` command |
 | [docs/library.md](docs/library.md) | Using goomba from Go, with runnable examples |
 | [docs/compatibility.md](docs/compatibility.md) | Which part of conda goomba supports, and how it differs from micromamba |
-| [docs/transactions.md](docs/transactions.md) | What an installation guarantees, and where the guarantees stop |
+| [docs/transactions.md](docs/transactions.md) | What an installation or a change guarantees, and where the guarantees stop |
 | [docs/failures.md](docs/failures.md) | Errors, what stays locked, what rolls back, retrying, and pip |
 | [docs/architecture.md](docs/architecture.md) | Packages, the resolver, the installer and the security model |
+| [docs/releasing.md](docs/releasing.md) | How releases are made, and how to verify one |
+| [CHANGELOG.md](CHANGELOG.md) | What changed |
 | [pkg.go.dev](https://pkg.go.dev/github.com/richinsley/goomba) | API reference |
 
 `AGENTS.md` and [docs/briefs](docs/briefs) record how goomba was built: the

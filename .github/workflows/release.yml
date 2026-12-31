@@ -1,0 +1,128 @@
+name: release
+
+# Builds the programs and install.sh of a release (scripts/build-release.sh),
+# installs them on each system, and publishes them when a version is tagged.
+# Pull requests and main do everything but publish, with a trial version.
+# See docs/releasing.md. Actions are pinned to commits, since the publishing
+# job can write to the repository.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          # The current patch release: its standard library ships.
+          go-version: '1.27.5'
+          cache: false
+      - name: Version
+        id: version
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$GITHUB_REF_NAME
+            # Not a release without notes.
+            grep -qxF "## $version" CHANGELOG.md
+            # Only what was merged.
+            git merge-base --is-ancestor HEAD origin/main
+          else
+            version=v0.0.0-trial
+            git tag "$version"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: Gate
+        if: github.ref_type == 'tag'
+        run: scripts/gate.sh ./...
+      - name: Build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-release.sh "$VERSION" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist
+      - name: Install from a local copy
+        run: scripts/test-install.sh dist
+      - name: Use it
+        run: |
+          set -euo pipefail
+          export GOOMBA_ROOT="$RUNNER_TEMP/root" GOOMBA_INSTALL_DIR="$RUNNER_TEMP/bin" GOOMBA_DOWNLOAD_URL="file://$PWD/dist"
+          sh dist/install.sh
+          PATH="$GOOMBA_INSTALL_DIR:$PATH"
+          goomba create -n demo python=3.12 pip
+          goomba install -n demo numpy
+          goomba run -n demo python -c 'import numpy, ssl, sqlite3; print(numpy.__version__)'
+          goomba remove -n demo numpy
+          goomba env remove -n demo --yes
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: dist/*
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          awk -v h="## $VERSION" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md >notes.md
+          flags=()
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$VERSION" dist/* --verify-tag --title "goomba $VERSION" --notes-file notes.md "${flags[@]}"
