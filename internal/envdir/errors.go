@@ -18,6 +18,11 @@ var (
 	ErrNotIncomplete = errors.New("prefix holds no interrupted installation")
 )
 
+// ErrReplaced reports a prefix, or a directory above it, that another process
+// removed or replaced just as it was being locked: looking again gives a
+// proper answer.
+var ErrReplaced = errors.New("prefix was replaced while it was being locked")
+
 // WrapError wraps an error about the prefix p: a safedir refusal as
 // ErrUnsafe.
 func WrapError(p string, err error) error {

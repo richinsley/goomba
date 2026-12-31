@@ -80,6 +80,9 @@ func Open(prefix string) (_ *Tx, err error) {
 	fail := func(err error) error { return fmt.Errorf("goomba: prefix %s: %w", prefix, err) }
 	if err := mkdirAllRecorded(filepath.Dir(prefix), &tx.parents); err != nil {
 		tx.removeParents()
+		if errors.Is(err, fs.ErrNotExist) {
+			err = fmt.Errorf("%w: %w", ErrReplaced, err)
+		}
 		return nil, fail(err)
 	}
 	// The directories made just now, and those above them, must still be
@@ -92,6 +95,10 @@ func Open(prefix string) (_ *Tx, err error) {
 	case err == nil:
 		tx.created = true
 	case errors.Is(err, fs.ErrExist):
+	case errors.Is(err, fs.ErrNotExist):
+		// The process that made the directory above rolled back.
+		tx.removeParents()
+		return nil, fail(fmt.Errorf("%w: %w", ErrReplaced, err))
 	default:
 		tx.removeParents()
 		return nil, fail(err)
@@ -114,6 +121,9 @@ func Open(prefix string) (_ *Tx, err error) {
 			tx.created = false // another process uses it now
 		}
 		abandon()
+		if errors.Is(err, fs.ErrNotExist) {
+			err = fmt.Errorf("%w: %w", ErrReplaced, err)
+		}
 		return nil, fail(err)
 	}
 	tx.dir = d
@@ -129,7 +139,7 @@ func Open(prefix string) (_ *Tx, err error) {
 	if st, err := os.Lstat(prefix); err != nil || !os.SameFile(st, fi) {
 		tx.created = false
 		abandon()
-		return nil, fail(errors.New("prefix was replaced while it was being locked"))
+		return nil, fail(ErrReplaced)
 	}
 	if err := safedir.CheckOwnDir(prefix, fi); err != nil {
 		tx.created = false

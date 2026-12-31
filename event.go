@@ -51,6 +51,10 @@ const (
 	// EventCompiled and before EventDone. Done and Total are the number of
 	// packages. (It was added last, so the other kinds keep their values.)
 	EventBeforeCommit
+
+	// EventWaiting: Ensure waits for another process, or another call, that
+	// is installing or removing the environment. It comes once.
+	EventWaiting
 )
 
 // String returns the kind's name, e.g. "fetched".
@@ -74,11 +78,13 @@ func (k EventKind) String() string {
 		return "solved"
 	case EventBeforeCommit:
 		return "before-commit"
+	case EventWaiting:
+		return "waiting"
 	}
 	return fmt.Sprintf("EventKind(%d)", int(k))
 }
 
-// Event reports progress of InstallLock, Lock or Create. It is a plain
+// Event reports progress of InstallLock, Lock, Create or Ensure. It is a plain
 // value.
 type Event struct {
 	// Kind is what happened.

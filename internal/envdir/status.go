@@ -135,7 +135,7 @@ func remove(resolved string, keepDir, finished bool) error {
 		// Another RemoveIncomplete removed it meanwhile.
 		return fail(fmt.Errorf("removed by another process while it was being locked: %w", err))
 	} else if err != nil || !os.SameFile(now, fi) {
-		return fail(errors.New("prefix was replaced while it was being locked"))
+		return fail(ErrReplaced)
 	}
 	if st, err = ReadState(d); err != nil {
 		return fail(err)
