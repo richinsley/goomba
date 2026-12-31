@@ -13,12 +13,19 @@ gh attestation verify goomba-v0.2.0-linux-64.tar.gz --repo richinsley/goomba
 ```
 
 You need not trust GitHub's build either. The same commit and the same Go
-version give the same archives, byte for byte, on any machine:
+version give the same files, byte for byte, on any machine:
 
 ```sh
 git clone https://github.com/richinsley/goomba && cd goomba
 git checkout v0.2.0
 scripts/build-release.sh v0.2.0 /tmp/goomba-v0.2.0
+```
+
+Compare the archives unzipped, since gzip itself compresses differently from
+one machine to the next, and with it the digests in `SHA256SUMS`:
+
+```sh
+gzip -dc goomba-v0.2.0-linux-64.tar.gz | sha256sum
 ```
 
 `goomba version` in the released program names the Go version to use.
