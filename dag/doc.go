@@ -16,17 +16,17 @@
 //
 // goomba uses this package to order an installation, after the solver (package
 // cdcl) has chosen the packages; the solver does not use it. The install plan
-// builds three dimensions, of which the installer reads only the first:
+// builds three dimensions:
 //
 //   - 0, link order: an edge runs from a dependency to its dependent. Nodes
 //     in one layer can be linked concurrently; layers run in order.
 //   - 1, requirement edges moved out of dimension 0 to break cycles.
 //   - 2, constrains edges.
 //
-// Dimensions 1 and 2, and the descendent, ascendent and component queries, are
-// exercised only by tests today. They are meant for changing an existing
-// environment (what does replacing or removing this package affect?), which
-// goomba does not do yet.
+// The installer reads only dimension 0. Planning a change to an existing
+// environment follows 0 and 1 together, with [Graph.DescendentsAcross] and
+// [Graph.AscendentsAcross]. Dimension 2 and the component queries are
+// exercised only by tests today.
 //
 // For each dimension the graph computes, lazily on the first query after a
 // change and in one pass, the ordinal of every node (the length of the

@@ -17,6 +17,9 @@
 //	goomba lock --from-prefix PREFIX -o FILE
 //	goomba export --explicit --lock FILE
 //	goomba list -p PREFIX
+//	goomba install --dry-run -p PREFIX [-c CHANNEL]... SPEC...
+//	goomba update --dry-run -p PREFIX [-c CHANNEL]... (--all | SPEC...)
+//	goomba remove --dry-run -p PREFIX [--cascade] PACKAGE...
 //	goomba version
 //
 // create with SPECs (match specs such as python=3.11 or "numpy >=1.26")
@@ -67,6 +70,11 @@
 // installation did not finish is refused. export writes a lockfile as a
 // conda @EXPLICIT file to standard output. list prints the packages
 // installed in PREFIX.
+//
+// install, update and remove show what adding, updating or removing packages
+// would do to an existing environment. They cannot do it yet: --dry-run is
+// required, and the environment is only read. Without -c they use the
+// channel the environment was installed from, if there is just one.
 //
 // Link scripts (pre-link, post-link, pre-unlink, post-unlink) are never run,
 // and a package that ships one is refused. --allow-script PACKAGE installs
@@ -144,6 +152,9 @@ const usage = `usage:
   goomba lock --from-prefix PREFIX -o FILE
   goomba export --explicit --lock FILE
   goomba list -p PREFIX
+  goomba install --dry-run -p PREFIX [-c CHANNEL]... SPEC...
+  goomba update --dry-run -p PREFIX [-c CHANNEL]... (--all | SPEC...)
+  goomba remove --dry-run -p PREFIX [--cascade] PACKAGE...
   goomba version
 `
 
@@ -226,6 +237,8 @@ func (c *cli) run(ctx context.Context, args []string) int {
 		err = c.export(args[1:])
 	case "list":
 		err = c.list(args[1:])
+	case "install", "update", "remove":
+		err = c.change(ctx, args[0], args[1:])
 	case "version", "--version", "-version":
 		fmt.Fprintln(c.stdout, versionLine())
 		return exitOK

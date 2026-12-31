@@ -299,6 +299,24 @@ func (g *Graph[K]) DescendentsAcross(dims []int, k K) []K {
 	return g.walk(t, n, dims, false)
 }
 
+// AscendentsAcross returns every node from which k is reachable by edges of
+// any of dims, not including k: DescendentsAcross with the edges reversed.
+// The order, the nil results, the panics and the cost are the same.
+func (g *Graph[K]) AscendentsAcross(dims []int, k K) []K {
+	for _, d := range dims {
+		g.checkDim(d)
+	}
+	if len(dims) == 0 {
+		return nil
+	}
+	t := g.topology(dims[0])
+	n, ok := g.index[k]
+	if !ok {
+		return nil
+	}
+	return g.walk(t, n, dims, true)
+}
+
 // Subgraphs returns the connected components of dim, ignoring edge
 // direction. Components are numbered, and listed, in the order of their
 // first-added node; each lists its nodes in the order they were added. It

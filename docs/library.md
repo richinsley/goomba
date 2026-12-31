@@ -259,6 +259,9 @@ The loop is printed in full in
 - **Lock an existing environment.** `lock.FromPrefixContext(ctx, prefix,
   platform)` does this without solving. Every package must have a sha256,
   so micromamba's explicit installs, which record none, are refused.
+- **Plan a change.** `PlanUpdate` and `PlanRemove` work out what adding,
+  updating or removing packages would do to an environment. They only read
+  it; goomba cannot carry the change out yet.
 - **Import @EXPLICIT.** `lock.ReadExplicit` reads conda's explicit files,
   and `Explicit.Resolve` turns one into a lockfile.
 - **Export @EXPLICIT.** `(*lock.Lockfile).WriteExplicit` writes one.

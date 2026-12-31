@@ -182,7 +182,8 @@ Not supported:
 - exclude-newer;
 - dependency overrides;
 - pinned files;
-- solving against an existing environment (install, update, remove).
+- changing an existing environment (install, update, remove): goomba only
+  shows what would change, with `--dry-run`.
 
 ## Virtual packages
 

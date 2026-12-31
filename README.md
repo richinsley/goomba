@@ -40,7 +40,8 @@ Windows is not supported.
 
 It does not:
 
-- install into, update or remove packages from an existing environment;
+- install into, update or remove packages from an existing environment (it
+  can show what that would change, with `--dry-run`);
 - activate environments;
 - run package scripts;
 - install pip packages.

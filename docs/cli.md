@@ -28,6 +28,9 @@ goomba lock [-c CHANNEL]... [--platform P] [--offline] [--repodata-dir DIR]
 goomba lock --from-prefix PREFIX -o FILE
 goomba export --explicit --lock FILE
 goomba list -p PREFIX
+goomba install --dry-run -p PREFIX [-c CHANNEL]... SPEC...
+goomba update --dry-run -p PREFIX [-c CHANNEL]... (--all | SPEC...)
+goomba remove --dry-run -p PREFIX [--cascade] PACKAGE...
 goomba version
 ```
 
@@ -174,6 +177,37 @@ bzip2             1.0.8      hda65f42_10           conda-forge
 `list` warns when the prefix is incomplete, and says whether a goomba
 process is installing or removing it right now, or an installation did not
 finish.
+
+## See what a change would do
+
+goomba cannot change an existing environment yet, but it can show what
+adding, updating or removing packages would do. `--dry-run` is required, and
+the environment is only read.
+
+```sh
+goomba update --dry-run -p ./py312 numpy
+```
+
+```
+~ numpy   1.26.4 -> 2.5.5      requested
+~ pandas  2.2.0 -> 3.1.2       needed by the change
+- pytz    2026.6 pyh5ded981_0  no longer needed
+
+0 added, 2 replaced, 1 removed; 42 packages -> 41
+dry run: nothing was changed
+```
+
+- **Other packages stay as they are** unless the change needs them to move.
+  Python keeps its minor version unless you name it.
+- **`remove`** also removes what only the removed packages needed. It refuses
+  to break a package you asked for; `--cascade` removes that one too.
+- **Channels.** Without `-c`, goomba uses the environment's channel. If the
+  environment has several, give them with `-c`, because it does not record
+  their priority.
+- **Every package needs a sha256** in conda-meta, as for
+  `lock --from-prefix`.
+- **pip packages are not considered.** goomba does not see which conda
+  packages they use.
 
 ## Caches
 
