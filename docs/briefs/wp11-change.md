@@ -17,8 +17,7 @@ the environment already works and may hold files goomba did not install, so:
 ## Part 1: the plan (done)
 
 `PlanRemove` and `PlanUpdate` (`change.go`) return a `Change` and only read
-the environment. The CLI shows it: `install`, `update` and `remove`, for now
-with `--dry-run` required.
+the environment. The CLI shows it with `--dry-run`.
 
 - **Removal needs no solver.** The packages that depend on the named ones,
   and those that nothing needs any more, are graph queries over dimensions 0
@@ -36,7 +35,10 @@ with `--dry-run` required.
 - **A moved site-packages directory** (a new Python minor version) makes every
   `noarch: python` package a step, though the package itself is the same.
 
-## Part 2: the transaction (not started)
+## Part 2: the transaction (done)
+
+`ApplyChange` (`apply.go`, `stage.go`). What it promises is in
+`docs/transactions.md`.
 
 Build the new environment beside the old one, then exchange the two
 directories in one system call.
@@ -74,38 +76,27 @@ thread kept opening a file through the prefix path, which never failed.
 A cloned tree had the same names, contents, modes and file times as the
 original; directory times differ.
 
-### To settle while building it
+### How it was settled
 
-- **`link.Options.Prefix` has two meanings**: where files are written and the
-  path written into them. They differ here and must become two options. This
-  comes first.
-- **Byte-compiling** runs the interpreter from the staged path. The compiled
-  files must record the final path.
-- **`BeforeCommit`** (jumpboot runs pip in it) would see the staged path, and
-  pip would write that path into its scripts.
-- **The lock** is held on the directory, so after the exchange it belongs to
-  the old tree. Both directories must be locked, and a waiting process must
-  check that it locked the one now at the path.
-- **Hard links on Linux** mean a program that edits a file in place during the
-  change edits both trees. Files created meanwhile exist only in the old one.
-- **Refuse** a prefix with a mount point inside, a parent directory that
-  cannot be written, and a file system without an exchange.
-- **Clobber checks** must include files no package owns: a new package must
-  not overwrite one.
-- **pip packages** can depend on conda packages, and goomba does not see that.
-  See the open question below.
-- **Power loss** needs the staged tree synced before the exchange, since now
-  there is something to lose.
+- **`link.Options.FinalPrefix`** is the path written into files, `Prefix` where
+  they are created. The byte-compiler gets both too.
+- **`BeforeCommit` is refused.** pip would write the staged path into its
+  scripts.
+- **The lock.** Both directories are locked, and whoever takes a lock checks
+  that it is on the directory now at the path.
+- **Changes by others** while the copy is made are found by comparing the
+  environment before and after, and end the attempt. The history is copied, not
+  linked, because it is appended to in place.
+- **An installed package may share a path with another** (conda allows it).
+  Removing or replacing one of them is refused, since that would delete the
+  other's file.
+- **Packages no longer needed** stay unless `Prune` is set: something installed
+  with pip may use them.
 
-### Tests
+### Not done
 
-Kill at every step and check that the environment is wholly old or wholly new;
-the same for a cancellation and a panic; user files survive; the Linux
-file-for-file comparison with micromamba, extended to a changed environment.
-
-## Open question
-
-An update currently removes dependencies the new solution no longer needs, and
-the plan lists them. micromamba 2.2.0's update leaves them. Keeping them is
-safer when something installed with pip uses them; removing them gives the
-environment a fresh solve would.
+- The Linux file-for-file comparison with micromamba does not cover a changed
+  environment yet.
+- Digests in conda-meta of a symlink that belongs to an unchanged package, but
+  points to a changed package's file, are not refreshed. conda does not
+  either.

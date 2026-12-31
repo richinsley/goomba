@@ -75,6 +75,16 @@ var (
 	// it, the prefix holds a finished environment.
 	ErrNotIncomplete = errors.New("prefix holds no interrupted installation")
 
+	// ErrChanged reports, from ApplyChange, an environment that is no longer
+	// what the change was planned for, or that something else changed while
+	// the change was being prepared. Nothing was changed; plan again.
+	ErrChanged = errors.New("environment changed meanwhile")
+
+	// ErrOldNotRemoved reports, from ApplyChange, that the change was made
+	// but the previous environment, moved aside, could not be removed. The
+	// error names the directory. The next change removes it.
+	ErrOldNotRemoved = errors.New("the change was made, but the previous environment could not be removed")
+
 	// ErrMountPoint is wrapped by the error of a rollback or a
 	// RemoveIncomplete that stopped at a mount point inside the prefix.
 	// Nothing below the mount point is removed or changed, and the prefix

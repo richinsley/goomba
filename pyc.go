@@ -65,11 +65,16 @@ type pycResult struct {
 // verifyInterpreter just before. If ctx is cancelled the interpreter and its
 // worker processes are killed.
 //
+// final is the path the environment will have, which the .pyc files record as
+// their sources' location; it differs from prefix only while a change is
+// staged (then two more variables are set, and before Python 3.6 the staged
+// path is recorded, which Python corrects as it loads a .pyc file).
+//
 // A run that exits with status 1 had some files fail to compile (or the
 // script fail); libmamba logs this and carries on, and so does goomba: the
 // result counts the .pyc files that exist. Any other failure to run the
 // interpreter is an ErrCompilePyc error.
-func compilePyc(ctx context.Context, prefix string, py *link.PythonInfo, sources []string, threads int) (pycResult, error) {
+func compilePyc(ctx context.Context, prefix, final string, py *link.PythonInfo, sources []string, threads int) (pycResult, error) {
 	res := pycResult{total: len(sources)}
 	if len(sources) == 0 {
 		return res, nil
@@ -106,6 +111,9 @@ func compilePyc(ctx context.Context, prefix string, py *link.PythonInfo, sources
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"MAMBA_EXTRACT_THREADS=" + strconv.Itoa(threads)}
+	if final != prefix {
+		cmd.Env = append(cmd.Env, "GOOMBA_STAGED_PREFIX="+prefix, "GOOMBA_FINAL_PREFIX="+final)
+	}
 	cmd.Stdin = strings.NewReader(stdin.String())
 	var out outputBuffer
 	cmd.Stdout = &out

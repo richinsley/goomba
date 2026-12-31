@@ -515,7 +515,7 @@ func InstallLock(ctx context.Context, prefix string, lf *lock.Lockfile, opt Inst
 			if err = verifyInterpreter(prefix, py, dirs, insts); err != nil {
 				return err
 			}
-			res, err := compilePyc(ctx, prefix, py, sources, conc)
+			res, err := compilePyc(ctx, prefix, prefix, py, sources, conc)
 			if err != nil {
 				return err
 			}

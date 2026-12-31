@@ -84,6 +84,65 @@ func WriteCondaMeta(prefix string, rec *record.PackageRecord, inst *Installed, o
 	return nil
 }
 
+// SetRequestedSpec changes the requested_spec of an installed package's
+// conda-meta record, leaving the rest as it is. The record file is replaced,
+// never written in place. A package that is not installed is an error
+// wrapping ErrNotInstalled.
+func SetRequestedSpec(prefix string, rec *record.PackageRecord, requested string) error {
+	if rec == nil {
+		return errors.New("link: set requested_spec: nil package record")
+	}
+	dist := rec.Dist()
+	fail := func(err error) error { return fmt.Errorf("link: set requested_spec of %s: %w", dist, err) }
+	if err := checkRecord(rec); err != nil {
+		return fail(err)
+	}
+	prefix, err := checkPrefix(prefix)
+	if err != nil {
+		return fail(err)
+	}
+	dir, _, err := newRoot(prefix).resolve("conda-meta", resolveExisting, nil, nil)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fail(ErrNotInstalled)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	name := filepath.Join(dir, dist+".json")
+	// The checks of every other reader: a regular file of bounded size that
+	// describes this package.
+	cm, err := readCondaMetaFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fail(ErrNotInstalled)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if cm.Record.Dist() != dist {
+		return fail(fmt.Errorf("%w: conda-meta record describes %s", ErrInvalidPackage, cm.Record.Dist()))
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return fail(err)
+	}
+	v, err := decodeJSONValue(data)
+	if err != nil {
+		return fail(err)
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return fail(fmt.Errorf("%w: not a JSON object", ErrInvalidPackage))
+	}
+	m["requested_spec"] = requested
+	if data, err = marshalNlohmann(jsonObject(m)); err != nil {
+		return fail(err)
+	}
+	if err := writeFileAtomic(dir, dist+".json", data); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
 func condaMetaObject(rec *record.PackageRecord, inst *Installed, opt Options) (jsonObject, error) {
 	obj := jsonObject{
 		"name":           rec.Name,

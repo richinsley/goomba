@@ -127,6 +127,7 @@ func changeEnv(t *testing.T) (prefix string, opt LockOptions) {
 	noarch("base", "1.0")
 	noarch("lib", "1.0", "base")
 	noarch("extra", "1.0")
+	noarch("old-pin", "1.0")
 	noarch("held", "1.0")
 	noarch("holder", "1.0", "held <2")
 	ch.add(t, fakePython(t, tempDir(t), 0))
@@ -134,7 +135,7 @@ func changeEnv(t *testing.T) (prefix string, opt LockOptions) {
 		depends: []string{"python"}, files: file("site-packages/pure.py")}))
 	plat := hostPlatform(t)
 	ch.publishFull(t, plat)
-	opt = s.lockOptions(t, []string{"lib", "extra", "pure", "holder"}, ch)
+	opt = s.lockOptions(t, []string{"lib", "extra", "pure", "holder", "old-pin=1"}, ch)
 	prefix = filepath.Join(tempDir(t), "env")
 	_, err := Create(ctxT(t), prefix, opt, InstallOptions{PkgsDir: filepath.Join(tempDir(t), "pkgs"), Client: s.client()})
 	must(t, err)
@@ -163,25 +164,27 @@ func TestPlanUpdate(t *testing.T) {
 		affected []string
 	}{
 		{name: "one package leaves the rest", opt: UpdateOptions{Update: []string{"extra"}},
-			want: []string{"~extra" + req, "+helper" + solved}, specs: []string{"extra", "holder", "lib", "pure"}},
+			want: []string{"~extra" + req, "+helper" + solved}, specs: []string{"extra", "holder", "lib", "old-pin=1", "pure"}},
 		{name: "a dependency that must follow", opt: UpdateOptions{Update: []string{"lib"}},
-			want: []string{"~base" + solved, "~lib" + req}, specs: []string{"extra", "holder", "lib", "pure"}},
+			want: []string{"~base" + solved, "~lib" + req}, specs: []string{"extra", "holder", "lib", "old-pin=1", "pure"}},
 		{name: "a dependency alone", opt: UpdateOptions{Update: []string{"base"}},
-			want: []string{"~base" + req}, specs: []string{"extra", "holder", "lib", "pure"}, affected: []string{"lib"}},
+			want: []string{"~base" + req}, specs: []string{"extra", "holder", "lib", "old-pin=1", "pure"}, affected: []string{"lib"}},
 		{name: "a package held back by another", opt: UpdateOptions{Update: []string{"held"}},
-			want: []string{"~held" + req, "~holder" + solved}, specs: []string{"extra", "holder", "lib", "pure"}},
+			want: []string{"~held" + req, "~holder" + solved}, specs: []string{"extra", "holder", "lib", "old-pin=1", "pure"}},
 		{name: "installed and satisfied", opt: UpdateOptions{Install: []string{"extra"}},
-			want: []string{}, specs: []string{"extra", "holder", "lib", "pure"}},
+			want: []string{}, specs: []string{"extra", "holder", "lib", "old-pin=1", "pure"}},
 		{name: "a new spec", opt: UpdateOptions{Install: []string{"extra>=2"}},
-			want: []string{"~extra" + req, "+helper" + solved}, specs: []string{"extra>=2", "holder", "lib", "pure"}},
+			want: []string{"~extra" + req, "+helper" + solved}, specs: []string{"extra>=2", "holder", "lib", "old-pin=1", "pure"}},
+		{name: "a name alone drops the old spec", opt: UpdateOptions{Install: []string{"old-pin"}},
+			want: []string{}, specs: []string{"extra", "holder", "lib", "old-pin", "pure"}},
 		{name: "a new package", opt: UpdateOptions{Install: []string{"helper"}},
-			want: []string{"+helper" + req}, specs: []string{"extra", "helper", "holder", "lib", "pure"}},
+			want: []string{"+helper" + req}, specs: []string{"extra", "helper", "holder", "lib", "old-pin=1", "pure"}},
 		{name: "python moves site-packages", opt: UpdateOptions{Install: []string{"python=3.12"}},
-			want: []string{"~pure:moves with python", "~python" + req}, specs: []string{"extra", "holder", "lib", "pure", "python=3.12"}},
+			want: []string{"~pure:moves with python", "~python" + req}, specs: []string{"extra", "holder", "lib", "old-pin=1", "pure", "python=3.12"}},
 		// Python stays on 3.11, though 3.12 is there.
 		{name: "everything", opt: UpdateOptions{All: true},
 			want:  []string{"~base" + solved, "~extra" + solved, "~held" + solved, "+helper" + solved, "~holder" + solved, "~lib" + solved},
-			specs: []string{"extra", "holder", "lib", "pure"}},
+			specs: []string{"extra", "holder", "lib", "old-pin=1", "pure"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.opt.Lock = lo

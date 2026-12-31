@@ -11,7 +11,9 @@ import (
 	"github.com/richinsley/goomba/link"
 	"github.com/richinsley/goomba/lock"
 	"github.com/richinsley/goomba/record"
+	"github.com/richinsley/goomba/solve"
 	"github.com/richinsley/goomba/spec"
+	"github.com/richinsley/goomba/virtual"
 )
 
 // ErrNotInstalled reports a package named in a change that the environment
@@ -99,6 +101,15 @@ type Change struct {
 	// Affected are the packages that stay as they are but depend, directly
 	// or not, on one that is added, replaced or moved, sorted.
 	Affected []string
+
+	// asked and dropped are the user's specs and names, for the history.
+	asked, dropped []string
+}
+
+// Empty reports whether the change would do nothing: no package changes, and
+// neither do the specs the user has asked for.
+func (c *Change) Empty() bool {
+	return len(c.Steps) == 0 && slices.Equal(newUserSpecs(c.Before.Specs).text, newUserSpecs(c.After.Specs).text)
 }
 
 // needDims are the dimensions of an install plan that together hold every
@@ -122,11 +133,31 @@ func readInstalled(ctx context.Context, prefix string) (*envState, error) {
 	if err := CheckComplete(prefix); err != nil {
 		return nil, err
 	}
-	lf, err := lock.FromPrefixContext(ctx, prefix, "")
+	lf, err := readPrefixLock(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	return newInstalled(lf)
+}
+
+// readPrefixLock is lock.FromPrefixContext, taking an environment without
+// platform-specific packages to be for this machine.
+func readPrefixLock(ctx context.Context, prefix string) (*lock.Lockfile, error) {
+	recs, err := link.ReadCondaMeta(prefix)
 	if err != nil {
 		return nil, fmt.Errorf("goomba: %w", err)
 	}
-	return newInstalled(lf)
+	platform := virtual.HostPlatform()
+	for _, r := range recs {
+		if r.Record.Subdir != "noarch" {
+			platform = "" // inferred from the records
+		}
+	}
+	lf, err := lock.FromPrefixContext(ctx, prefix, platform)
+	if err != nil {
+		return nil, fmt.Errorf("goomba: %w", err)
+	}
+	return lf, nil
 }
 
 func newInstalled(lf *lock.Lockfile) (*envState, error) {
@@ -266,7 +297,12 @@ func (in *envState) planRemove(names []string, cascade bool) (*Change, error) {
 	if err != nil {
 		return nil, fmt.Errorf("goomba: %w", err)
 	}
-	return in.diff(after, func(n string) ChangeReason { return reason[n] })
+	c, err := in.diff(after, func(n string) ChangeReason { return reason[n] })
+	if err != nil {
+		return nil, err
+	}
+	c.dropped = targets
+	return c, nil
 }
 
 // UpdateOptions says what PlanUpdate should change.
@@ -279,11 +315,16 @@ type UpdateOptions struct {
 	// name alone ("numpy") keeps the spec the package was asked for with,
 	// if any; a spec with more ("numpy>=2") replaces it.
 	Update []string
-	// Install are specs to add. A package that is already installed and
-	// matches stays as it is.
+	// Install are specs to add, each in place of the one the package was
+	// asked for with, if any ("numpy" alone drops "numpy=1.26"). A package
+	// that is already installed and matches stays as it is.
 	Install []string
 	// All updates every package.
 	All bool
+	// Prune also removes packages that nothing in the new environment
+	// needs. Without it they stay, as long as what they need does: a
+	// package installed with pip may use them, which goomba cannot see.
+	Prune bool
 }
 
 // PlanUpdate works out what updating or adding packages would do to the
@@ -295,8 +336,8 @@ type UpdateOptions struct {
 // live in that version's directory. PlanUpdate reads the index cache and the channels, and changes nothing
 // in the environment.
 //
-// Packages the new solution does not need are removed, except those the
-// environment is kept for (see PlanRemove). Errors are PlanRemove's and
+// Packages the new solution does not need stay if they still fit in it, and
+// are removed if not, or if opt.Prune is set. Errors are PlanRemove's and
 // Lock's.
 func PlanUpdate(ctx context.Context, prefix string, opt UpdateOptions) (*Change, error) {
 	if len(opt.Update) == 0 && len(opt.Install) == 0 && !opt.All {
@@ -340,7 +381,7 @@ func PlanUpdate(ctx context.Context, prefix string, opt UpdateOptions) (*Change,
 				}
 				free[name] = true
 			}
-			if ms.String() != name || !l.update && specs[name] == "" {
+			if ms.String() != name || !l.update {
 				specs[name] = s
 			}
 		}
@@ -350,7 +391,9 @@ func PlanUpdate(ctx context.Context, prefix string, opt UpdateOptions) (*Change,
 	solveFor := slices.Clone(after)
 	var favored []*record.PackageRecord
 	for _, r := range in.recs {
-		if in.roots[r.Name] && specs[r.Name] == "" {
+		// With Prune, what the user asked for explains everything, if the
+		// environment records it.
+		if in.roots[r.Name] && specs[r.Name] == "" && !(opt.Prune && len(in.specs) > 0) {
 			solveFor = append(solveFor, r.Name)
 		}
 		if !opt.All && !free[r.Name] {
@@ -383,17 +426,71 @@ func PlanUpdate(ctx context.Context, prefix string, opt UpdateOptions) (*Change,
 			}
 		}
 	}
-	lf, _, err := lockSpecs(ctx, opt.Lock, favored)
+	lf, virt, err := lockSpecs(ctx, opt.Lock, favored)
 	if err != nil {
 		return nil, err
 	}
-	lf.Specs = after
-	return in.diff(lf, func(n string) ChangeReason {
+	recs := lf.Records()
+	if !opt.Prune {
+		if recs, err = in.keepUnneeded(recs, solve.Request{Virtual: virt, Constraints: opt.Lock.Constraints, ChannelAlias: opt.Lock.ChannelAlias}); err != nil {
+			return nil, err
+		}
+	}
+	channels := slices.Clone(lf.Channels)
+	for _, ch := range in.lf.Channels {
+		if !slices.ContainsFunc(channels, func(o string) bool { return channelKey(o) == channelKey(ch) }) {
+			channels = append(channels, ch) // of a package that stays
+		}
+	}
+	if lf, err = lock.FromRecords(lf.Platform, channels, after, lf.Virtual, recs); err != nil {
+		return nil, fmt.Errorf("goomba: %w", err)
+	}
+	c, err := in.diff(lf, func(n string) ChangeReason {
 		if named[n] {
 			return ReasonRequested
 		}
 		return ReasonSolve
 	})
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range sortedNames(named) {
+		s := specs[n]
+		if s == "" {
+			s = n
+		}
+		c.asked = append(c.asked, s)
+	}
+	if opt.All {
+		c.asked = after
+	}
+	return c, nil
+}
+
+// keepUnneeded adds to the solution recs the installed packages it does not
+// have, dependencies first, each only if everything still fits together.
+func (in *envState) keepUnneeded(recs []*record.PackageRecord, req solve.Request) ([]*record.PackageRecord, error) {
+	have := map[string]bool{}
+	for _, r := range recs {
+		have[r.Name] = true
+	}
+	for _, layer := range in.graph.Layers(dimLink) {
+		for _, n := range layer {
+			if have[n] {
+				continue
+			}
+			with := append(slices.Clone(recs), in.byKey[n])
+			err := solve.Validate(req, with)
+			if errors.Is(err, solve.ErrInvalidSolution) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("goomba: %w", err)
+			}
+			recs = with
+		}
+	}
+	return recs, nil
 }
 
 // diff compares the environment with after. why gives the reason for a

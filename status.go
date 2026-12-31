@@ -195,12 +195,40 @@ func RemoveIncomplete(prefix string) error {
 	if err != nil {
 		return prefixError(prefix, err)
 	}
-	return removeIncomplete(resolved, resolved != abs)
+	return removePrefix(resolved, resolved != abs, false)
 }
 
-// removeIncomplete is RemoveIncomplete for the resolved prefix path; with
+// RemoveEnvironment removes a finished environment, with everything in it,
+// including files no package installed. Only a prefix CheckComplete reports
+// as finished is removed; anything else is an error, and nothing is touched
+// (an interrupted one is RemoveIncomplete's).
+//
+// It works as RemoveIncomplete does: under the prefix lock, through the
+// locked directory handle, never following a symlink or entering a mount
+// point, and marking the prefix first, so that a removal that is killed or
+// stopped leaves a prefix CheckComplete reports as ErrIncomplete. It is safe
+// for concurrent use.
+func RemoveEnvironment(prefix string) error {
+	if !havePrefixLock {
+		return fmt.Errorf("goomba: remove environment %s: %w: no prefix lock on this platform", prefix, errors.ErrUnsupported)
+	}
+	if prefix == "" {
+		return fmt.Errorf("goomba: %w: empty prefix", ErrInvalidOptions)
+	}
+	abs, err := filepath.Abs(prefix)
+	if err != nil {
+		return fmt.Errorf("goomba: prefix %s: %w", prefix, err)
+	}
+	resolved, err := safedir.ResolvePath(prefix)
+	if err != nil {
+		return prefixError(prefix, err)
+	}
+	return removePrefix(resolved, resolved != abs, true)
+}
+
+// removePrefix is RemoveIncomplete for the resolved prefix path; with
 // keepDir set it leaves the emptied prefix directory in place.
-func removeIncomplete(resolved string, keepDir bool) error {
+func removePrefix(resolved string, keepDir, finished bool) error {
 	fail := func(err error) error { return fmt.Errorf("goomba: prefix %s: %w", resolved, err) }
 	d, fi, err := openPrefixDir(resolved)
 	if err != nil {
@@ -211,7 +239,11 @@ func removeIncomplete(resolved string, keepDir bool) error {
 	if err != nil {
 		return fail(err)
 	}
-	if st.entries == 0 {
+	if finished {
+		if v := st.verdict(); v != nil && !errors.Is(v, ErrIncomplete) {
+			return fail(fmt.Errorf("not removed: %w", v))
+		}
+	} else if st.entries == 0 {
 		return fail(fmt.Errorf("not removed: %w: %w", ErrNotIncomplete, st.verdict()))
 	}
 	if err := lockOpenDir(d); err != nil {
@@ -226,7 +258,11 @@ func removeIncomplete(resolved string, keepDir bool) error {
 	if st, err = readState(d); err != nil {
 		return fail(err)
 	}
-	if !st.interrupted() {
+	if finished {
+		if v := st.verdict(); v != nil {
+			return fail(fmt.Errorf("not removed: %w", v))
+		}
+	} else if !st.interrupted() {
 		if v := st.verdict(); v != nil {
 			return fail(fmt.Errorf("not removed: %w: %w", ErrNotIncomplete, v))
 		}
