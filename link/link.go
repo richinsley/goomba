@@ -395,7 +395,11 @@ func planPackage(pkgDir string, rec *record.PackageRecord, opt Options) (*pkgPla
 		dir, leaf := path.Split(dst)
 		inScriptDir := strings.Count(dst, "/") == 1 && isScriptDirName(strings.TrimSuffix(dir, "/"))
 		if !checkScriptName(rec.Name, opt.AllowScripts, leaf, kindFile, inScriptDir, inScriptDir) {
-			return fmt.Errorf("%w: %s", ErrLinkScript, dst)
+			return &LinkScriptError{
+				Package:   rec.Name,
+				Path:      dst,
+				Allowable: checkScriptName(rec.Name, []string{rec.Name}, leaf, kindFile, inScriptDir, inScriptDir),
+			}
 		}
 		return nil
 	}

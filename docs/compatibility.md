@@ -256,7 +256,8 @@ disagree.
 - **Link scripts are never run.** A package with a pre-link, post-link or
   pre-unlink script is refused (`link.ErrLinkScript`).
   `InstallOptions.AllowScripts` lets named packages be installed with their
-  scripts in place, still not run. The CLI has no option for this.
+  scripts in place, still not run; the CLI's option is
+  `--allow-script PACKAGE`.
 - **Two packages that install the same path** are an error (`ErrClobber`).
   micromamba warns and overwrites.
 - **Unsafe packages are refused.** That covers absolute paths, `..`,

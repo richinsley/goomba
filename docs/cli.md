@@ -17,10 +17,12 @@ testing has not been done. See
 ```
 goomba create -p PREFIX [-c CHANNEL]... [--offline] [--repodata-dir DIR]
               [--pkgs-dir DIR] [--no-pyc] [--virtual-override NAME=VALUE]...
-              [--nvidia-smi PATH] [--timeout DURATION] SPEC...
+              [--allow-script PACKAGE]... [--nvidia-smi PATH]
+              [--timeout DURATION] SPEC...
 goomba create --lock FILE -p PREFIX [--pkgs-dir DIR] [--no-pyc]
               [--virtual-from-lock] [--virtual-override NAME=VALUE]...
-              [--nvidia-smi PATH] [--timeout DURATION]
+              [--allow-script PACKAGE]... [--nvidia-smi PATH]
+              [--timeout DURATION]
 goomba lock [-c CHANNEL]... [--platform P] [--offline] [--repodata-dir DIR]
             [--virtual-override NAME=VALUE]... [--nvidia-smi PATH]
             [--timeout DURATION] -o FILE SPEC...
@@ -88,6 +90,23 @@ The following packages are incompatible
 └─ python 3.12.* cannot be installed because there are no viable options:
    └─ python 3.12.0 | 3.12.1 | ... | 3.12.15, which conflicts with the versions reported above.
 ```
+
+### Packages with link scripts
+
+goomba never runs package scripts, and refuses a package that ships one.
+`--allow-script PACKAGE` installs that package anyway, with its script in
+place but not run. Repeat it for each package. ffmpeg, for example, depends
+on gdk-pixbuf, which has a post-link script:
+
+```sh
+goomba create -p ./video --allow-script gdk-pixbuf python=3.11 ffmpeg
+```
+
+Whatever the script would have set up is missing. gdk-pixbuf's builds a
+cache of its image loaders; encoding video does not need it, but a program
+that loads images through gdk-pixbuf might. A script named for another
+package, or placed outside `bin` or `Scripts`, is refused even with the
+flag.
 
 ## Lock, then create from the lockfile
 

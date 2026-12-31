@@ -13,6 +13,7 @@ var (
 	// ".bat", compared after Unicode case folding) anywhere in the prefix,
 	// except an allowed package's own script as a file directly in bin or
 	// Scripts; or a non-ASCII name starting with "." in bin or Scripts.
+	// A refusal found while planning is a *LinkScriptError.
 	ErrLinkScript = errors.New("package contains a link script")
 
 	// ErrExists reports a destination that already exists in the prefix.
@@ -51,6 +52,25 @@ var (
 	// package.
 	ErrNotInstalled = errors.New("package is not installed")
 )
+
+// LinkScriptError reports a package entry refused as a link script. It
+// unwraps to ErrLinkScript. A LinkScriptError is immutable once returned.
+type LinkScriptError struct {
+	// Package is the name of the package that ships the entry.
+	Package string
+	// Path is the entry's slash-separated destination in the prefix.
+	Path string
+	// Allowable reports whether naming Package in Options.AllowScripts
+	// would have let the entry be installed: it is the package's own link
+	// script, in its ordinary place. It is false for a script named for
+	// another package or hidden elsewhere, which is never installed.
+	Allowable bool
+}
+
+func (e *LinkScriptError) Error() string { return ErrLinkScript.Error() + ": " + e.Path }
+
+// Unwrap returns ErrLinkScript.
+func (e *LinkScriptError) Unwrap() error { return ErrLinkScript }
 
 // ExistsError reports a destination of a package that already exists in
 // the prefix: a path of another package, or another path of the same

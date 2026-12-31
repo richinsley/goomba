@@ -5,10 +5,12 @@
 //
 //	goomba create -p PREFIX [-c CHANNEL]... [--offline] [--repodata-dir DIR]
 //	              [--pkgs-dir DIR] [--no-pyc] [--virtual-override NAME=VALUE]...
-//	              [--nvidia-smi PATH] [--timeout DURATION] SPEC...
+//	              [--allow-script PACKAGE]... [--nvidia-smi PATH]
+//	              [--timeout DURATION] SPEC...
 //	goomba create --lock FILE -p PREFIX [--pkgs-dir DIR] [--no-pyc]
 //	              [--virtual-from-lock] [--virtual-override NAME=VALUE]...
-//	              [--nvidia-smi PATH] [--timeout DURATION]
+//	              [--allow-script PACKAGE]... [--nvidia-smi PATH]
+//	              [--timeout DURATION]
 //	goomba lock [-c CHANNEL]... [--platform P] [--offline] [--repodata-dir DIR]
 //	            [--virtual-override NAME=VALUE]... [--nvidia-smi PATH]
 //	            [--timeout DURATION] -o FILE SPEC...
@@ -65,6 +67,11 @@
 // installation did not finish is refused. export writes a lockfile as a
 // conda @EXPLICIT file to standard output. list prints the packages
 // installed in PREFIX.
+//
+// Link scripts (pre-link, post-link, pre-unlink, post-unlink) are never run,
+// and a package that ships one is refused. --allow-script PACKAGE installs
+// that package anyway, with its own script in place but not run; what the
+// script would have set up is then missing.
 //
 // Resolving and installing (create, and lock with SPECs) must finish within
 // --timeout, 10m by default: a hostile channel can make the solver run for
@@ -125,10 +132,12 @@ import (
 const usage = `usage:
   goomba create -p PREFIX [-c CHANNEL]... [--offline] [--repodata-dir DIR]
                 [--pkgs-dir DIR] [--no-pyc] [--virtual-override NAME=VALUE]...
-                [--nvidia-smi PATH] [--timeout DURATION] SPEC...
+                [--allow-script PACKAGE]... [--nvidia-smi PATH]
+                [--timeout DURATION] SPEC...
   goomba create --lock FILE -p PREFIX [--pkgs-dir DIR] [--no-pyc]
                 [--virtual-from-lock] [--virtual-override NAME=VALUE]...
-                [--nvidia-smi PATH] [--timeout DURATION]
+                [--allow-script PACKAGE]... [--nvidia-smi PATH]
+                [--timeout DURATION]
   goomba lock [-c CHANNEL]... [--platform P] [--offline] [--repodata-dir DIR]
               [--virtual-override NAME=VALUE]... [--nvidia-smi PATH]
               [--timeout DURATION] -o FILE SPEC...
@@ -248,6 +257,11 @@ func (c *cli) run(ctx context.Context, args []string) int {
 		return exitFailure
 	}
 	fmt.Fprintln(c.stderr, message(err))
+	var script *link.LinkScriptError
+	if errors.As(err, &script) && script.Allowable {
+		name := terminalSafe(script.Package)
+		fmt.Fprintf(c.stderr, "goomba never runs package scripts. To install %s without running its script, add --allow-script %s; whatever the script sets up will be missing.\n", name, name)
+	}
 	return exitFailure
 }
 
@@ -384,6 +398,8 @@ func (c *cli) create(ctx context.Context, args []string) error {
 	nvidiaSMI := fs.String("nvidia-smi", "", "absolute path of nvidia-smi, to detect __cuda and __cuda_arch")
 	var overrideFlags listFlag
 	fs.Var(&overrideFlags, "virtual-override", "NAME=VALUE: override a virtual package (repeatable; empty VALUE removes it)")
+	var allowScripts listFlag
+	fs.Var(&allowScripts, "allow-script", "PACKAGE: install this package's own link script instead of refusing it; it is never run (repeatable)")
 	rf := addResolveFlags(fs)
 	specs, err := parseMixed(fs, args)
 	if err != nil {
@@ -431,11 +447,12 @@ func (c *cli) create(ctx context.Context, args []string) error {
 		}
 	}
 	opt := goomba.InstallOptions{
-		PkgsDir:    *pkgsDir,
-		Client:     client,
-		CompilePyc: !*noPyc,
-		Progress:   syncProgress(c.installProgress),
-		Cmd:        "goomba create " + strings.Join(args, " "),
+		PkgsDir:      *pkgsDir,
+		Client:       client,
+		CompilePyc:   !*noPyc,
+		AllowScripts: allowScripts,
+		Progress:     syncProgress(c.installProgress),
+		Cmd:          "goomba create " + strings.Join(args, " "),
 	}
 	// Refuse a prefix or options that cannot work before detecting virtual
 	// packages (nvidia-smi) or saying anything about channels.

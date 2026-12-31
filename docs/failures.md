@@ -108,7 +108,7 @@ finish).
 | Error | From | What to do |
 | --- | --- | --- |
 | `*ClobberError` (`ErrClobber`) | InstallLock, Create | Two packages install the same path. micromamba would overwrite one; goomba refuses. Change the specs. |
-| `link.ErrLinkScript` | InstallLock, Create | A package ships a pre-link, post-link or pre-unlink script. goomba never runs them. A library caller can let the script be installed (not run) with `InstallOptions.AllowScripts`; the CLI cannot. |
+| `link.ErrLinkScript` | InstallLock, Create | A package ships a pre-link, post-link or pre-unlink script. goomba never runs them. A library caller can let the script be installed (not run) with `InstallOptions.AllowScripts`, and the CLI with `--allow-script PACKAGE`. `*link.LinkScriptError` names the package and says whether that would help. |
 | `link.ErrUnsafePath`, `link.ErrInvalidPackage`, `link.ErrInvalidEntryPoint`, `archive.ErrUnsafePath` | InstallLock, Create | A package is malformed or hostile: a path that escapes, metadata that does not parse, an entry point that is not `module:function`. Do not use the package. |
 | `link.ErrUnsupported` | InstallLock, Create | Something goomba cannot install, such as Python entry points for Windows. |
 | `link.ErrPrefixTooLong` | InstallLock, Create | A binary file's placeholder is shorter than the prefix path. Use a shorter path. |
