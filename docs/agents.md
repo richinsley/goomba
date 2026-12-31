@@ -60,12 +60,13 @@ go run github.com/richinsley/goomba/examples/lock ./locks python=3.12 numpy
 4. **`Create` and `InstallLock` only make new environments.** The prefix must be
    missing or empty. To change one, use `PlanUpdate` or `PlanRemove`, then
    `ApplyChange`.
-5. **To reuse an environment, ask `CheckComplete`**, not whether the directory
-   or `bin/python` exists: a half-made environment has those too. It does not
-   compare packages, so name the prefix after the lockfile's hash.
-6. **`ErrPrefixLocked` means wait**, not fail: another process is at work.
-   goomba never waits by itself.
-7. **`ErrIncomplete` means `RemoveIncomplete`, then install again.** Never
+5. **Call `Ensure` each time the program starts.** It installs, reuses, waits for
+   other processes and clears up after killed ones. Do not test whether the
+   directory or `bin/python` exists: a half-made environment has those too.
+6. **Name the prefix after the lockfile's hash.** `Ensure` refuses an environment
+   with other packages (`ErrMismatch`) rather than change it.
+7. **Without `Ensure`**, `ErrPrefixLocked` means another process is at work, so
+   wait, and `ErrIncomplete` means `RemoveIncomplete`, then install again. Never
    delete the marker file.
 8. **pip is not installed with Python.** Ask for `pip`, and run it in
    `BeforeCommit`, so that a failed pip install does not leave a finished
@@ -91,8 +92,8 @@ go run github.com/richinsley/goomba/examples/lock ./locks python=3.12 numpy
 | `*solve.Unsolvable` | Show `Explanation`, which names the conflicting specs. Change the specs. |
 | `goomba.ErrInvalidOptions` | Fix the call. The message names the option. |
 | `goomba.ErrPrefixNotEmpty` | Use `CheckComplete` to see what is there. |
-| `goomba.ErrPrefixLocked` | Wait a second and look again. |
-| `goomba.ErrIncomplete` | `RemoveIncomplete`, then install again. |
+| `goomba.ErrMismatch` | The prefix belongs to another lockfile. Use one named after this lockfile's hash. |
+| `goomba.ErrPrefixLocked`, `goomba.ErrIncomplete` | Use `Ensure`, or see rule 7. |
 | `fs.ErrNotExist`, from `CheckComplete`, `PlanUpdate` or `PlanRemove` | There is no environment there: the prefix is missing, or holds other files, or its packages are still being downloaded. Create one. |
 | `*fetch.IntegrityError` | Stop. Report it; do not retry. |
 | `goomba.ErrChanged` | The environment changed since the plan. Plan again. |

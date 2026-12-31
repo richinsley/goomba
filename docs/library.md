@@ -29,6 +29,7 @@ Coding agents: [agents.md](agents.md) has the rules and the errors on one page.
 | `PlanUpdate(ctx, prefix, UpdateOptions)` | Works out what installing or updating packages would do. Only reads the environment. |
 | `PlanRemove(ctx, prefix, names, cascade)` | The same for removing packages. Needs no channel. |
 | `ApplyChange(ctx, prefix, change, InstallOptions)` | Carries a plan out, all or nothing. |
+| `Ensure(ctx, prefix, lf, InstallOptions)` | Makes sure the lockfile's environment is there: reuses it, waits for it, or installs it. |
 | `CheckComplete(prefix)` | Tells whether a prefix holds a finished environment, one being installed, or one a killed installation left behind. |
 | `RemoveIncomplete(prefix)` | Removes what a killed installation left behind. |
 | `RemoveEnvironment(prefix)` | Deletes a finished environment and everything in it. |
@@ -91,52 +92,27 @@ of its own instead of finding the old one:
 ```go
 	sum := sha256.Sum256(data)
 	prefix := filepath.Join(cache, "goomba-embed-example", hex.EncodeToString(sum[:8]))
-	err = ensure(ctx, prefix, lf, goomba.InstallOptions{
+	// Ensure installs it the first time, or waits for another copy of this
+	// program that is doing so.
+	err = goomba.Ensure(ctx, prefix, lf, goomba.InstallOptions{
 		PkgsDir:    filepath.Join(cache, "goomba", "pkgs"),
 		CompilePyc: true,
 	})
 ```
 
-`ensure` is the part to copy. It installs the environment if it has to, waits
-while another process does, and clears up after one that was killed:
+`goomba.Ensure` is the call to make each time the program starts:
 
-```go
-// ensure returns once prefix holds a finished environment, installing lf
-// there if it has to. Any number of processes may call it at once: one
-// installs, and the others wait for it.
-func ensure(ctx context.Context, prefix string, lf *lock.Lockfile, opt goomba.InstallOptions) error {
-	for {
-		err := goomba.CheckComplete(prefix)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			err = goomba.InstallLock(ctx, prefix, lf, opt)
-		case errors.Is(err, goomba.ErrIncomplete):
-			// An installation was killed. Clear it away and look again.
-			err = goomba.RemoveIncomplete(prefix)
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-		}
-		busy := errors.Is(err, goomba.ErrPrefixLocked) ||
-			errors.Is(err, goomba.ErrPrefixNotEmpty) ||
-			errors.Is(err, goomba.ErrNotIncomplete)
-		if !busy {
-			return err // nil: ready
-		}
-		// Another process is at work on it.
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%w: %w", ctx.Err(), err)
-		case <-time.After(time.Second):
-		}
-	}
-}
-```
+| What it finds | What it does |
+| --- | --- |
+| a finished environment | returns at once, without network access |
+| nothing, or an empty directory | installs the lockfile |
+| another process installing or removing it | reports `EventWaiting`, and waits until `ctx` ends |
+| what a killed installation left | removes it, and installs again |
+| a finished environment with other conda packages | fails with `ErrMismatch`, and changes nothing |
+| a directory of something else | fails with `ErrPrefixNotEmpty`, and changes nothing |
 
-It treats a prefix that holds other files as one that is being installed, and
-waits until the deadline. That is fine for a directory only this program uses.
-If users choose the directory, take the
-[longer loop](failures.md#a-retry-loop), which tells the two apart.
+Any number of copies can start at once: one installs, and the others share the
+result.
 
 Python is then an ordinary program to run, at `<prefix>/bin/python`. `call` in
 the example sends it JSON and reads JSON back.
@@ -222,6 +198,8 @@ The event kinds, in order:
 - **Installing:** `EventFetched` and `EventLinked` (once per package),
   `EventCompiling` and `EventCompiled`, `EventBeforeCommit`, then
   `EventDone`.
+- **`Ensure`** reports `EventWaiting` once if it has to wait for another process,
+  and nothing if the environment is ready.
 
 A panic in an install's `Progress` cancels the transaction, rolls it back
 (unless it was reporting `EventDone`) and is raised again on the goroutine
@@ -317,14 +295,8 @@ what it needs from the file system.
 ## Provision with pip packages
 
 [examples/provision](../examples/provision/main.go) sets up an environment from a
-lockfile given on the command line, and can add pip packages to it. It:
-
-- reads a lockfile;
-- reuses the environment if it is already there (without comparing it with
-  the lockfile: give each lockfile its own prefix);
-- recovers from a killed installation;
-- waits while another process installs;
-- otherwise installs, running pip inside goomba's transaction.
+lockfile given on the command line, with `Ensure`, and runs pip inside goomba's
+transaction.
 
 Reading the lockfile:
 
@@ -391,21 +363,8 @@ goomba lock -o env.lock.json python=3.12 pip
 go run ./examples/provision env.lock.json ./env six==1.17.0
 ```
 
-### Reuse and recovery
-
-`ensure` in the same example loops over `CheckComplete` until the prefix
-holds a finished environment:
-
-| `CheckComplete` returns | `ensure` |
-| --- | --- |
-| `nil` | reuses the environment |
-| `ErrPrefixLocked` | waits a second and looks again |
-| `ErrIncomplete` | calls `RemoveIncomplete`, then looks again; another caller removing or reinstalling it first is fine |
-| an error wrapping `fs.ErrNotExist` | calls `InstallLock`. On `ErrPrefixLocked` another installer won the race: it waits and looks again. On `ErrPrefixNotEmpty` it looks again, and returns the error if the prefix is a directory of other files. |
-| anything else | returns the error |
-
-The loop is printed in full in
-[failures.md](failures.md#a-retry-loop).
+`Ensure` runs the hook only when it installs. It does not see what pip added, so
+give each set of pip packages a prefix of its own.
 
 ## Other tasks
 
@@ -443,7 +402,7 @@ of the packages it builds on unchanged. The main ones are:
 
 - **`*solve.Unsolvable`:** an explained conflict.
 - **Prefix states:** `ErrPrefixNotEmpty`, `ErrPrefixLocked`,
-  `ErrUnsafePrefix` and `ErrIncomplete`.
+  `ErrUnsafePrefix`, `ErrIncomplete` and, from `Ensure`, `ErrMismatch`.
 - **Recovery:** from `RemoveIncomplete`, `ErrNotIncomplete` (nothing to
   remove) and `ErrMountPoint` (something is mounted inside the prefix).
 - **Changes:** `ErrChanged` (the environment is no longer what was planned for:

@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.3.0
+
+A Go program can now bring its own Python with one call.
+
+- New: `Ensure` makes sure that an environment holds a lockfile's packages. It
+  reuses it, waits for another process that is installing it, clears up after one
+  that was killed, or installs it. With it come `ErrMismatch` and `EventWaiting`.
 
 - The source is easier to find your way in: what the transactions are built
   from moved from the root package to packages below `internal/`. Every import

@@ -8,6 +8,8 @@
 //     installed elsewhere without solving again.
 //   - PlanUpdate and PlanRemove work out a change to an environment, and
 //     ApplyChange carries it out.
+//   - Ensure is for a program that starts: it makes sure that a lockfile's
+//     environment is there, by reusing it, waiting for it or installing it.
 //   - CheckComplete tells whether an environment is ready to use, and
 //     RemoveIncomplete clears up after an installation that was killed.
 //

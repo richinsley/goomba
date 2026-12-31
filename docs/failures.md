@@ -31,7 +31,7 @@ page are in [transactions.md](transactions.md).
   [below](#changing-an-environment).
 - **The package cache is always kept**, so a retry does not download again.
 - **goomba never waits for another installer.** It fails with
-  `ErrPrefixLocked`; the caller decides whether to wait.
+  `ErrPrefixLocked`. `Ensure` is the exception: waiting is its job.
 
 ## What stays locked, and when
 
@@ -83,6 +83,7 @@ Nothing has been done to the prefix after any of these.
 | `ErrUnsafePrefix` | InstallLock, Create, CheckComplete, RemoveIncomplete, ValidateInstall | prefix untouched | The prefix, or a directory above it, can be changed by another user. `errors.As` with `*goomba.UnsafePathError` usually gives the offending `Path`. Fix its ownership or permissions, or use another path. |
 | `fetch.ErrUnsafeCache`, `repodata.ErrUnsafeCache` | InstallLock, Lock, ValidateInstall | nothing done | The package or index cache is not private to the user. `*goomba.UnsafePathError` usually names the path here too; refusals of the cache's own files (its key, lock files) carry none. |
 | an error wrapping `fs.ErrExist` | InstallLock, CheckComplete | prefix untouched | The prefix path is a dangling symlink. |
+| `ErrMismatch` | Ensure | environment untouched, finished | It holds other packages than the lockfile. Use a prefix named after the lockfile. |
 | `ErrIncomplete` | CheckComplete | prefix marked, unusable | A killed installation, or a rollback that could not finish, left it. Call `RemoveIncomplete`, then install again. |
 | `ErrNotIncomplete` | RemoveIncomplete | prefix untouched | Nothing to remove: the prefix holds a finished environment or, if the error also wraps `fs.ErrNotExist`, no environment. Another caller may have removed and reinstalled it first; ask `CheckComplete` again. |
 | `ErrMountPoint` | RemoveIncomplete; InstallLock, joined to the error that caused the rollback | prefix still marked | Something is mounted inside the prefix, and nothing below it was touched. Unmount it, then call `RemoveIncomplete`. |
@@ -170,118 +171,26 @@ back, or a rollback could not finish, and nobody holds the prefix lock.
   - `goomba lock --from-prefix` refuses an incomplete prefix.
   - Make sure no process is still working on it before you remove it.
 
-## A retry loop
+## Starting up safely
 
-If the prefix is a directory only your program uses,
-[examples/embed](../examples/embed/main.go) has a shorter one.
+A program that sets up its own environment has to handle every state of the
+prefix, including other copies of itself doing the same thing. `goomba.Ensure`
+does that. [library.md](library.md#ship-a-program-with-its-own-python) lists what
+it does with each.
 
-A program that provisions its own environment at runtime has to handle
-every state of the prefix, including other copies of itself doing the same
-thing. This loop from [examples/provision](../examples/provision/main.go)
-does that:
+- **A failed installation is not tried again.** `Ensure` returns the error, since
+  repeating an unsolvable, tampered or misconfigured installation only repeats the
+  failure. Nothing is left behind, so calling it again is safe. If other callers
+  were waiting, one of them takes over.
+- **It waits as long as `ctx` lets it.** Then the error wraps both the context's
+  and `ErrPrefixLocked`.
+- **`ErrMismatch`** means that the prefix holds a finished environment with other
+  conda packages, by name, version and build. Name each prefix after its
+  lockfile's hash and this cannot happen. `RemoveEnvironment` deletes the old one,
+  if nothing uses it any more.
 
-```go
-// ensure returns once prefix holds a finished environment, installing lf
-// there if it holds none.
-func ensure(ctx context.Context, prefix string, lf *lock.Lockfile, opt goomba.InstallOptions) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		err := goomba.CheckComplete(prefix)
-		switch {
-		case err == nil:
-			// Finished, by goomba, micromamba or conda: reuse it.
-			return nil
-
-		case errors.Is(err, goomba.ErrPrefixLocked):
-			// Another process is installing, rolling back or removing it.
-			if err := pause(ctx); err != nil {
-				return err
-			}
-
-		case errors.Is(err, goomba.ErrIncomplete):
-			// A killed installation left it. goomba never resumes one:
-			// remove it and install again. Another caller may have got
-			// there first: then the prefix is locked, gone, or already
-			// reinstalled (ErrNotIncomplete), and we look again.
-			err := goomba.RemoveIncomplete(prefix)
-			switch {
-			case errors.Is(err, goomba.ErrPrefixLocked):
-				if err := pause(ctx); err != nil {
-					return err
-				}
-			case err != nil && !errors.Is(err, goomba.ErrNotIncomplete) && !errors.Is(err, fs.ErrNotExist):
-				return err // ErrMountPoint, ErrUnsafePrefix, I/O errors
-			}
-
-		case errors.Is(err, fs.ErrNotExist):
-			// Missing, an empty directory, or a directory that holds no
-			// environment, which InstallLock refuses with ErrPrefixNotEmpty.
-			err := goomba.InstallLock(ctx, prefix, lf, opt)
-			switch {
-			case errors.Is(err, goomba.ErrPrefixLocked):
-				// Another installer took the prefix first.
-				if err := pause(ctx); err != nil {
-					return err
-				}
-			case errors.Is(err, goomba.ErrPrefixNotEmpty):
-				// Another installer's prefix, or a directory of something
-				// else; only the second still looks like that now.
-				if foreign(prefix) {
-					return err
-				}
-			default:
-				// nil, or the failure (failures.md says what it leaves).
-				return err
-			}
-
-		default:
-			// ErrUnsafePrefix, a dangling symlink (fs.ErrExist), I/O errors.
-			return err
-		}
-	}
-}
-
-// pause waits a moment before ensure looks at the prefix again.
-func pause(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(time.Second):
-		return nil
-	}
-}
-
-// foreign reports whether prefix is a directory that is not empty, holds no
-// environment and is not being installed into: one InstallLock refuses.
-func foreign(prefix string) bool {
-	if !errors.Is(goomba.CheckComplete(prefix), fs.ErrNotExist) {
-		return false
-	}
-	ents, err := os.ReadDir(prefix)
-	return err == nil && len(ents) > 0
-}
-```
-
-It reuses whatever finished environment it finds, without comparing it with
-the lockfile, so each lockfile needs its own prefix.
-
-These cases were tested with this program:
-
-- a fresh install;
-- reuse of a finished environment;
-- a pip failure inside `BeforeCommit`, which left nothing behind;
-- a process killed with SIGKILL during its pip step, which left
-  `ErrIncomplete` and was removed and reinstalled by the next run;
-- two copies started at once on the same prefix: one installed, and the
-  other waited and reused the result;
-- a directory of other files at the prefix, which was refused with
-  `ErrPrefixNotEmpty`.
-
-The loop does not retry failed installs. `InstallLock` errors other than
-the two races are returned, since retrying an unsolvable, tampered or
-misconfigured install only repeats the failure.
+To decide differently, for example to fail instead of waiting, use `CheckComplete`,
+`InstallLock` and `RemoveIncomplete`, which `Ensure` is built from.
 
 ## pip and other finishing work
 

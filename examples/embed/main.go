@@ -20,9 +20,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -90,42 +88,13 @@ func setup(ctx context.Context) (string, error) {
 	// program, with other packages, an environment of its own.
 	sum := sha256.Sum256(data)
 	prefix := filepath.Join(cache, "goomba-embed-example", hex.EncodeToString(sum[:8]))
-	err = ensure(ctx, prefix, lf, goomba.InstallOptions{
+	// Ensure installs it the first time, or waits for another copy of this
+	// program that is doing so.
+	err = goomba.Ensure(ctx, prefix, lf, goomba.InstallOptions{
 		PkgsDir:    filepath.Join(cache, "goomba", "pkgs"),
 		CompilePyc: true,
 	})
 	return filepath.Join(prefix, "bin", "python"), err
-}
-
-// ensure returns once prefix holds a finished environment, installing lf
-// there if it has to. Any number of processes may call it at once: one
-// installs, and the others wait for it.
-func ensure(ctx context.Context, prefix string, lf *lock.Lockfile, opt goomba.InstallOptions) error {
-	for {
-		err := goomba.CheckComplete(prefix)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			err = goomba.InstallLock(ctx, prefix, lf, opt)
-		case errors.Is(err, goomba.ErrIncomplete):
-			// An installation was killed. Clear it away and look again.
-			err = goomba.RemoveIncomplete(prefix)
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-		}
-		busy := errors.Is(err, goomba.ErrPrefixLocked) ||
-			errors.Is(err, goomba.ErrPrefixNotEmpty) ||
-			errors.Is(err, goomba.ErrNotIncomplete)
-		if !busy {
-			return err // nil: ready
-		}
-		// Another process is at work on it.
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%w: %w", ctx.Err(), err)
-		case <-time.After(time.Second):
-		}
-	}
 }
 
 // call runs a Python script with in as JSON on its standard input, and

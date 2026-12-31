@@ -34,7 +34,7 @@ numpy. The binary holds a Python script and lockfiles, and downloads the package
 they name. On a bare Debian with no Python, only `ca-certificates` added:
 
 ```console
-$ ./embed 3 1 4 1 5 9 2 6       # first run, 8 seconds: installs Python and numpy
+$ ./embed 3 1 4 1 5 9 2 6       # first run, under 10 seconds: installs Python and numpy
 mean 3.875, std 2.571, median 3.500
 $ ./embed 1 2 3                 # from then on: 0.05 seconds
 mean 2.000, std 0.816, median 2.000
@@ -50,8 +50,15 @@ To do the same in your program:
    ```
 
 2. Embed `locks/` with `go:embed`.
-3. Copy `setup` and `ensure` from the
-   [example](examples/embed/main.go), and run the Python they give you.
+3. Call `goomba.Ensure` when the program starts, as `setup` in the
+   [example](examples/embed/main.go) does, and run the Python in it:
+
+   ```go
+   	err = goomba.Ensure(ctx, prefix, lf, goomba.InstallOptions{
+   		PkgsDir:    filepath.Join(cache, "goomba", "pkgs"),
+   		CompilePyc: true,
+   	})
+   ```
 
 What you get:
 

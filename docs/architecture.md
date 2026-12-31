@@ -91,7 +91,7 @@ and calls `InstallLock` at runtime.
 | `fetch` | Downloads verified by sha256 and size into a content-addressed cache, under file locks | libmamba `package_fetcher.cpp` |
 | `archive` | Unpacking `.conda` and `.tar.bz2`, refusing entries that would escape | libmamba `package_handling.cpp` |
 | `link` | Installing one unpacked package: files, prefix rewriting, noarch python, entry points, conda-meta | libmamba `link.cpp` |
-| `goomba` | `Lock`, `InstallLock`, `Create`, `PlanUpdate`, `PlanRemove`, `ApplyChange`, `CheckComplete`, `RemoveIncomplete` and a few more: the transactions around everything above | — |
+| `goomba` | `Lock`, `InstallLock`, `Create`, `PlanUpdate`, `PlanRemove`, `ApplyChange`, `Ensure`, `CheckComplete`, `RemoveIncomplete` and a few more: the transactions around everything above | — |
 | `cmd/goomba` | The command line | — |
 
 The root directory holds the public API and the two transactions, a file per

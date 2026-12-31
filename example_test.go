@@ -1,12 +1,15 @@
 package goomba_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -67,6 +70,38 @@ func ExampleInstallLock() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// Have a program's own Python ready each time it starts. The first run installs
+// it; copies of the program that start meanwhile wait for that one.
+func ExampleEnsure() {
+	data, err := os.ReadFile("env.lock.json") // or from go:embed
+	if err != nil {
+		log.Fatal(err)
+	}
+	lf, err := lock.Read(bytes.NewReader(data))
+	if err != nil {
+		log.Fatal(err)
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	prefix := filepath.Join(cache, "myprogram", fmt.Sprintf("%x", sha256.Sum256(data))[:16])
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	err = goomba.Ensure(ctx, prefix, lf, goomba.InstallOptions{
+		PkgsDir:    filepath.Join(cache, "goomba", "pkgs"),
+		CompilePyc: true,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	out, err := exec.CommandContext(ctx, filepath.Join(prefix, "bin", "python"), "-I", "-c", "print(6*7)").Output()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(string(out))
 }
 
 // Add a package to an environment: look at the plan first, then carry it out.
