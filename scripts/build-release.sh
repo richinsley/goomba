@@ -3,7 +3,7 @@
 # archive per platform, SHA256SUMS, and install.sh with the version and the
 # digests filled in. HEAD must be tagged VERSION and the tree clean: Go stamps
 # the program with the version it finds there. The same commit and the same Go
-# give the same bytes.
+# give the same tar files; gzip may compress them differently elsewhere.
 set -euo pipefail
 export GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=
 version=${1:?VERSION}
