@@ -12,13 +12,21 @@
 // An edge refused in one dimension may still be added to another, so a
 // cyclic relation can be split across dimensions. [Graph.ConnectAll] adds a
 // batch of edges all or nothing in time linear in the graph, whatever their
-// order, which suits building a graph from untrusted input. goomba uses
-// three dimensions:
+// order, which suits building a graph from untrusted input.
+//
+// goomba uses this package to order an installation, after the solver (package
+// cdcl) has chosen the packages; the solver does not use it. The install plan
+// builds three dimensions, of which the installer reads only the first:
 //
 //   - 0, link order: an edge runs from a dependency to its dependent. Nodes
 //     in one layer can be linked concurrently; layers run in order.
 //   - 1, requirement edges moved out of dimension 0 to break cycles.
-//   - 2, constrains edges, for impact analysis.
+//   - 2, constrains edges.
+//
+// Dimensions 1 and 2, and the descendent, ascendent and component queries, are
+// exercised only by tests today. They are meant for changing an existing
+// environment (what does replacing or removing this package affect?), which
+// goomba does not do yet.
 //
 // For each dimension the graph computes, lazily on the first query after a
 // change and in one pass, the ordinal of every node (the length of the

@@ -22,10 +22,11 @@ const (
 	// dimLink orders linking: dependency → dependent.
 	dimLink = 0
 	// dimCycle holds the dependency edges moved out of dimLink to break
-	// cycles.
+	// cycles. The installer does not read it.
 	dimCycle = 1
 	// dimConstrains holds constrains edges, constrained → constraining
-	// package, for impact analysis.
+	// package. The installer does not read it; it is there for impact
+	// analysis, which goomba does not do yet.
 	dimConstrains = 2
 )
 
