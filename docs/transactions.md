@@ -12,16 +12,16 @@ new environment in one prefix. `Create` resolves first and then makes the
 same `InstallLock` call; `goomba create` does the same. Resolving reads and
 fills the index cache but never touches the prefix.
 
-goomba only creates environments. It does not install into, update or remove
-packages from an existing environment, so every transaction starts from a
-prefix that is missing or an empty directory.
+Such a transaction starts from a prefix that is missing or an empty directory.
+Changing an environment that exists is another kind, described
+[below](#changing-an-environment).
 
 ## The guarantees
 
 These hold on Linux when the goomba process fails or stops, whether it
 returns an error, is cancelled, panics, gets SIGKILL or is OOM-killed,
 while the machine keeps running. On macOS/arm64, the repository's race-test
-suite and one live Python environment install passed; the Linux
+suite and live environment installs passed; the automated Linux
 file-for-file differential has not been run there.
 
 ### A prefix reads as finished only when it is
@@ -135,6 +135,43 @@ made by another installation: one killed just after it created the prefix,
 one that created it but lost the race to lock it, or a `RemoveIncomplete`
 through a symlinked path. An environment installed into such a directory
 stays 0700.
+
+## Changing an environment
+
+`ApplyChange` (`goomba install`, `update` and `remove`) works on a finished
+environment, which it must never break. It does not touch it at all: it makes
+the new environment beside the old one, in `.goomba-change-<name>`, and then
+exchanges the two directories in one system call.
+
+- **Before the exchange**, an error, a cancellation or a kill leaves the old
+  environment as it was. `CheckComplete` reports it finished, and it needs no
+  repair.
+- **After it**, the new environment is in place, complete.
+- **A kill can leave the directory beside it.** It holds nothing of use. The
+  next change to that environment removes it, or you can. `ErrOldNotRemoved`
+  reports the same after a change that was made.
+- **Files no package installed are kept**: pip packages, notebooks,
+  configuration. A new package that needs the path of one is refused.
+- **Files of a package that is replaced or removed go**, also ones you edited,
+  as with conda.
+- **Meanwhile, nothing else should write there.** If something does, goomba
+  notices just before the exchange and gives up with `ErrChanged`. Changes to
+  `__pycache__`, and in the last moment before the exchange, are not noticed.
+- **Running programs** keep the files they have open, but load the new ones
+  from then on. A shell whose working directory is in the environment has to
+  enter it again.
+- **Power loss.** On Linux the file system is synced before the exchange. On
+  macOS goomba starts a sync, which does not wait for the drive.
+- **It needs** write access to the directory above the environment, and a file
+  system that can exchange directories; otherwise it fails with
+  `errors.ErrUnsupported` before changing anything. Tested: ext4, overlayfs
+  and tmpfs on Linux, APFS on macOS. An environment that is a mount point, or
+  holds one, is refused.
+- **Space.** The copy shares its data with the original (hard links on Linux,
+  a clone on macOS), so only new files take space.
+
+The tests kill the process at every step on both systems and check that the
+environment is wholly the old or wholly the new one.
 
 ## What the guarantees do not cover
 

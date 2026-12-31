@@ -1,9 +1,9 @@
 module github.com/richinsley/goomba
 
-go 1.24.0
+go 1.25
 
 require (
-	github.com/klauspost/compress v1.18.0
+	github.com/klauspost/compress v1.20.5
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	golang.org/x/sys v0.40.0
 )

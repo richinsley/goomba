@@ -4,7 +4,7 @@
 go get github.com/richinsley/goomba
 ```
 
-goomba needs Go 1.24 or later. The API reference is on
+goomba needs Go 1.25 or later. The API reference is on
 [pkg.go.dev](https://pkg.go.dev/github.com/richinsley/goomba). This page
 shows how the pieces fit together. Every example here is a complete program
 in [examples/](../examples), and was run against the release.
@@ -259,6 +259,12 @@ The loop is printed in full in
 - **Lock an existing environment.** `lock.FromPrefixContext(ctx, prefix,
   platform)` does this without solving. Every package must have a sha256,
   so micromamba's explicit installs, which record none, are refused.
+- **Plan a change.** `PlanUpdate` and `PlanRemove` work out what adding,
+  updating or removing packages would do to an environment, and only read it.
+  `ApplyChange` carries the plan out, all or nothing.
+- **Remove an environment.** `RemoveEnvironment` deletes a finished one,
+  `RemoveIncomplete` one whose installation was interrupted.
+- **Search.** `Search` lists the versions of a package that match a spec.
 - **Import @EXPLICIT.** `lock.ReadExplicit` reads conda's explicit files,
   and `Explicit.Resolve` turns one into a lockfile.
 - **Export @EXPLICIT.** `(*lock.Lockfile).WriteExplicit` writes one.

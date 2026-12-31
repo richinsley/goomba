@@ -547,3 +547,40 @@ func TestCachedQueriesTakeNoLock(t *testing.T) {
 	h.state[0].mu.Unlock()
 	wantInt(t, "MaxOrdinal", h.MaxOrdinal(0), 0)
 }
+
+// AscendentsAcross must be DescendentsAcross with the edges reversed.
+func TestAscendentsAcross(t *testing.T) {
+	g := New[string](2)
+	for _, k := range []string{"a", "b", "c", "d", "alone"} {
+		g.AddNode(k)
+	}
+	for _, e := range []struct {
+		dim      int
+		from, to string
+	}{{0, "a", "b"}, {1, "b", "c"}, {0, "c", "d"}, {1, "d", "a"}} {
+		if err := g.Connect(e.dim, e.from, e.to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dims := range [][]int{{0}, {1}, {0, 1}, {1, 0}} {
+		for _, k := range g.Nodes() {
+			up := map[string]bool{}
+			for _, a := range g.AscendentsAcross(dims, k) {
+				up[a] = true
+			}
+			for _, a := range g.Nodes() {
+				down := false
+				for _, d := range g.DescendentsAcross(dims, a) {
+					down = down || d == k
+				}
+				if up[a] != down {
+					t.Errorf("dims %v: %s above %s: %v, reversed %v", dims, a, k, up[a], down)
+				}
+			}
+		}
+	}
+	wantKeys(t, "AscendentsAcross(0 c)", g.AscendentsAcross([]int{0}, "c"))
+	if g.AscendentsAcross(nil, "a") != nil || g.AscendentsAcross([]int{0}, "none") != nil {
+		t.Error("no dimensions or no node: want nil")
+	}
+}

@@ -110,8 +110,9 @@ func (c *Cache) checkRecord(rec *record.PackageRecord) (*url.URL, string, error)
 }
 
 // extract unpacks the verified archive open as f into <dir>/pkg. The
-// archive is read only through f, which must be in the state it was
-// verified in both before and after extraction.
+// archive is read only through f and a verifiedReader, so that a process
+// writing to it meanwhile cannot get other bytes unpacked. f must also be in
+// the state it was verified in, both before and after extraction.
 func (c *Cache) extract(ctx context.Context, f *archiveFile, fn, dir string, key []byte, sha string) error {
 	before, err := stampOf(f.File)
 	if err != nil {
@@ -120,12 +121,19 @@ func (c *Cache) extract(ctx context.Context, f *archiveFile, fn, dir string, key
 	if before != f.verified {
 		return fmt.Errorf("%w: archive %s changed after it was verified", ErrUnsafeCache, fn)
 	}
+	vr, err := newVerifiedReader(ctx, f, before.size, sha)
+	if err != nil {
+		return fmt.Errorf("archive %s: %w", fn, err)
+	}
 	r, err := randomHex()
 	if err != nil {
 		return err
 	}
 	staging := filepath.Join(dir, "."+treeName+".staging-"+r)
-	if err := archive.ExtractReaderAt(ctx, f, before.size, fn, staging, c.Limits); err != nil {
+	if err := archive.ExtractReaderAt(ctx, vr, before.size, fn, staging, c.Limits); err != nil {
+		if vr.sawChange() {
+			return fmt.Errorf("%w: archive %s changed during extraction", ErrUnsafeCache, fn)
+		}
 		return err
 	}
 	done := false

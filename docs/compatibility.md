@@ -11,7 +11,7 @@ supported.
 | --- | --- |
 | linux-64 | Supported and tested end to end, including file-for-file comparisons with micromamba 2.2.0 (contents compared after normalising the install path). |
 | linux-aarch64 and other Linux platforms | Should work; not tested on such hardware. |
-| osx-arm64 | Builds, passes the Go race-test suite, and completed a live `python=3.12 pip` install on macOS 27.0.1. The installed Python, pip entry point, SSL and SQLite ran. No file-for-file differential with micromamba has been run. Rewritten binaries are re-signed with `/usr/bin/codesign -s - -f`, as conda and mamba do. |
+| osx-arm64 | Builds, passes the Go race-test suite, and completed a live `python=3.12 pip` install on macOS 27.0.1. The installed Python, pip entry point, SSL and SQLite ran. Two environments were compared by hand with micromamba 2.2.0's on macOS 27.2: `python=3.12 pip` (18 packages) and `python=3.11 pip ffmpeg opencv` (158 packages, with gdk-pixbuf's link script not run). The packages, file lists, symlinks, executable bits and file contents matched, after normalising the install path and setting code signatures aside; the only files missing were the two gdk-pixbuf's script writes. `conda-meta` and byte-compiled files were not compared, and no automated test repeats this on macOS. Rewritten binaries are re-signed with `/usr/bin/codesign -s - -f`, as conda and mamba do. |
 | osx-64 | Builds and passes `go vet`; not runtime-tested. |
 | win-64 | Not supported. goomba cannot install Python entry points such as `pip.exe` (it has no launcher), and has no prefix lock without `flock`. |
 
@@ -182,7 +182,20 @@ Not supported:
 - exclude-newer;
 - dependency overrides;
 - pinned files;
-- solving against an existing environment (install, update, remove).
+- `environment.yml` files, and conda's configuration files (`.condarc`);
+- stacked activation.
+
+### Changing an environment
+
+Compared by hand with micromamba 2.2.0's `--dry-run` for eight changes to one
+42-package environment on macOS. Where the plans differ:
+
+- **Dependents.** `remove numpy` is refused when pandas was asked for;
+  micromamba removes pandas too. `--cascade` does the same in goomba.
+- **Staying put.** `install scipy` adds a scipy that fits the installed numpy;
+  micromamba takes the newest and upgrades numpy and pandas for it.
+- **Relinking.** micromamba relinks every `noarch: python` package when python
+  changes at all, goomba only when its site-packages directory moves.
 
 ## Virtual packages
 
@@ -256,7 +269,8 @@ disagree.
 - **Link scripts are never run.** A package with a pre-link, post-link or
   pre-unlink script is refused (`link.ErrLinkScript`).
   `InstallOptions.AllowScripts` lets named packages be installed with their
-  scripts in place, still not run. The CLI has no option for this.
+  scripts in place, still not run; the CLI's option is
+  `--allow-script PACKAGE`.
 - **Two packages that install the same path** are an error (`ErrClobber`).
   micromamba warns and overwrites.
 - **Unsafe packages are refused.** That covers absolute paths, `..`,
@@ -318,6 +332,10 @@ index. Here is one written by `goomba lock`, shortened to one package:
 
 - **Reading is strict.** The reader refuses unknown or duplicate keys,
   nulls, URLs with credentials, and anything that fails validation.
+- **Epochs.** A version such as x264's `1!164.3095` is written with a plain
+  `!` in the package URL. Indexes and `conda-meta` spell it `%21`; goomba
+  converts that when it builds a lockfile. A lockfile containing any
+  percent-escape is refused.
 - **Bundles.** `lock.Bundle` keeps one lockfile per platform in one file.
   The CLI does not write bundles.
 - **@EXPLICIT export:** `goomba export --explicit` writes conda's explicit

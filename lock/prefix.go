@@ -67,7 +67,7 @@ func FromPrefixContext(ctx context.Context, prefix, platform string) (*Lockfile,
 		if pr.requestedSpec != "" {
 			specs[pr.requestedSpec] = true
 		}
-		if ch, _, _, err := splitArchiveURL(canonicalHost(pr.rec.URL)); err == nil {
+		if ch, _, _, err := splitArchiveURL(canonicalURL(pr.rec.URL)); err == nil {
 			channels[ch] = true
 		}
 		recs = append(recs, pr.rec)

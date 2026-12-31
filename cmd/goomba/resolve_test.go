@@ -260,7 +260,7 @@ func TestResolveUsage(t *testing.T) {
 	}{
 		{[]string{"create", "-p", p, "--lock", "x.json", "python"}, "mutually exclusive"},
 		{[]string{"create", "-p", p}, "--lock FILE or SPECs"},
-		{[]string{"create", "python"}, "-p is required"},
+		{[]string{"create", "python"}, "-n NAME or -p PREFIX is required"},
 		{[]string{"create", "-p", p, "--virtual-from-lock", "python"}, "needs --lock"},
 		{[]string{"create", "-p", p, "--lock", "x.json", "-c", "conda-forge"}, "no use with --lock"},
 		{[]string{"create", "-p", p, "--lock", "x.json", "--offline"}, "no use with --lock"},

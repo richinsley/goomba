@@ -35,8 +35,14 @@ const entryPointMode = 0o755
 // modified by this package and may be shared between goroutines.
 type Options struct {
 	// Prefix is the absolute install path. It is written into files that
-	// carry a prefix placeholder and into entry point shebangs.
+	// carry a prefix placeholder and into entry point shebangs, unless
+	// FinalPrefix is set.
 	Prefix string
+	// FinalPrefix, if set, is the absolute path the environment will have
+	// once it is in use: files are created below Prefix but have
+	// FinalPrefix written into them, and placeholder and shebang lengths
+	// are checked against it. "" means Prefix.
+	FinalPrefix string
 	// Platform is the target subdir, e.g. "linux-64". It selects the shebang
 	// length limit (127 bytes for linux-* and "", 512 otherwise), Windows
 	// behaviour (win-*) and osx-arm64 re-signing.
@@ -241,7 +247,7 @@ func Link(ctx context.Context, pkgDir string, rec *record.PackageRecord, opt Opt
 	if signer == nil {
 		signer = defaultSigner(ctx)
 	}
-	l := &linker{root: pr, guard: newGuard(pr), prefix: prefix, name: rec.Name, opt: opt, signer: signer, tx: tx, windows: windows}
+	l := &linker{root: pr, guard: newGuard(pr), final: pp.final, name: rec.Name, opt: opt, signer: signer, tx: tx, windows: windows}
 	pr.mkdirCheck = func(parent []string, name string) error {
 		if err := l.checkResolved(parent, name, kindDir, "", nil); err != nil {
 			return fmt.Errorf("directory %s: %w", strings.Join(append(parent[:len(parent):len(parent)], name), "/"), err)
@@ -290,7 +296,7 @@ func Link(ctx context.Context, pkgDir string, rec *record.PackageRecord, opt Opt
 			inst.PythonSources = append(inst.PythonSources, pyc.src)
 			inst.Paths = append(inst.Paths, PathRecord{Path: pyc.dst, PathType: PathPycFile})
 		}
-		shebang := PythonShebang(prefix+"/"+py.Executable, opt.Platform)
+		shebang := PythonShebang(pp.final+"/"+py.Executable, opt.Platform)
 		for _, e := range eps {
 			if err := ctx.Err(); err != nil {
 				return nil, fail(err)
@@ -308,6 +314,7 @@ func Link(ctx context.Context, pkgDir string, rec *record.PackageRecord, opt Opt
 // before it looks at the prefix: every destination, validated.
 type pkgPlan struct {
 	prefix  string // cleaned absolute prefix
+	final   string // the path written into files: FinalPrefix or prefix
 	pkgDir  string // absolute package directory
 	index   map[string]json.RawMessage
 	noarch  string
@@ -337,6 +344,12 @@ func planPackage(pkgDir string, rec *record.PackageRecord, opt Options) (*pkgPla
 	if err != nil {
 		return nil, err
 	}
+	final := prefix
+	if opt.FinalPrefix != "" {
+		if final, err = checkPrefix(opt.FinalPrefix); err != nil {
+			return nil, err
+		}
+	}
 	if pkgDir, err = filepath.Abs(pkgDir); err != nil {
 		return nil, err
 	}
@@ -351,7 +364,7 @@ func planPackage(pkgDir string, rec *record.PackageRecord, opt Options) (*pkgPla
 	if err != nil {
 		return nil, err
 	}
-	pp := &pkgPlan{prefix: prefix, pkgDir: pkgDir, index: index, noarch: rec.Noarch}
+	pp := &pkgPlan{prefix: prefix, final: final, pkgDir: pkgDir, index: index, noarch: rec.Noarch}
 	if pp.noarch == "" {
 		pp.noarch = indexNoarch
 	}
@@ -395,13 +408,17 @@ func planPackage(pkgDir string, rec *record.PackageRecord, opt Options) (*pkgPla
 		dir, leaf := path.Split(dst)
 		inScriptDir := strings.Count(dst, "/") == 1 && isScriptDirName(strings.TrimSuffix(dir, "/"))
 		if !checkScriptName(rec.Name, opt.AllowScripts, leaf, kindFile, inScriptDir, inScriptDir) {
-			return fmt.Errorf("%w: %s", ErrLinkScript, dst)
+			return &LinkScriptError{
+				Package:   rec.Name,
+				Path:      dst,
+				Allowable: checkScriptName(rec.Name, []string{rec.Name}, leaf, kindFile, inScriptDir, inScriptDir),
+			}
 		}
 		return nil
 	}
 	pp.paths = make([]plannedPath, 0, len(entries))
 	for _, e := range entries {
-		p, err := planPath(pkg, e, pp.py, prefix, opt.Platform)
+		p, err := planPath(pkg, e, pp.py, final, opt.Platform)
 		if err != nil {
 			return nil, err
 		}
@@ -471,7 +488,7 @@ type PlannedPath struct {
 // legacy info/files (relocated for noarch: python), then the .pyc files of
 // noarch: python sources, then the entry points. It reads and validates
 // the package metadata as Link's planning does (record fields, index.json,
-// paths, link-script names, placeholder lengths against opt.Prefix, entry
+// paths, link-script names, placeholder lengths against the final prefix, entry
 // points, Windows names) and fails with the same errors, so a package
 // PlannedPaths accepts fails Link only because of the prefix: a
 // destination that exists, or a symlink in the prefix that leads a path
@@ -695,7 +712,7 @@ func checkSymlinkTarget(dst, target string) error {
 type linker struct {
 	root    *root
 	guard   *guard
-	prefix  string
+	final   string // the prefix written into files
 	name    string // package name, for link-script checks
 	opt     Options
 	signer  func(string) error
@@ -929,13 +946,13 @@ func (l *linker) linkPath(p plannedPath) (PathRecord, error) {
 				out = data
 			} else {
 				var n int
-				if out, n, err = ReplaceBinaryPrefix(data, e.PrefixPlaceholder, l.prefix); err != nil {
+				if out, n, err = ReplaceBinaryPrefix(data, e.PrefixPlaceholder, l.final); err != nil {
 					return r, err
 				}
 				changed = n > 0
 			}
 		} else {
-			out = ReplaceTextPrefix(data, e.PrefixPlaceholder, l.prefix, l.opt.Platform)
+			out = ReplaceTextPrefix(data, e.PrefixPlaceholder, l.final, l.opt.Platform)
 		}
 		abs, err := l.writeFile(p.dst, out, perm)
 		if err != nil {

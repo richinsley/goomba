@@ -1,32 +1,49 @@
 # The goomba command
 
-`goomba` creates conda environments from match specs or from lockfiles,
-writes lockfiles, and lists environments. It has no configuration files.
+`goomba` creates conda environments, changes them, and runs programs in them.
+It also writes lockfiles, and installs exactly what they list. It has no
+configuration files.
 
 ```sh
-go install github.com/richinsley/goomba/cmd/goomba@latest
+curl -fsSL https://github.com/richinsley/goomba/releases/latest/download/install.sh | sh
 ```
 
-goomba needs Go 1.24 or later to build. It runs on Linux; on Apple Silicon,
-a live `python=3.12 pip` install has passed, but broader macOS differential
-testing has not been done. See
-[compatibility.md](compatibility.md#platforms).
+The [README](../README.md#install) has other ways to install it, and
+[compatibility.md](compatibility.md#platforms) the systems it runs on.
 
 ## Commands
 
 ```
-goomba create -p PREFIX [-c CHANNEL]... [--offline] [--repodata-dir DIR]
-              [--pkgs-dir DIR] [--no-pyc] [--virtual-override NAME=VALUE]...
+goomba create (-n NAME | -p PREFIX) [-c CHANNEL]... [--offline]
+              [--repodata-dir DIR] [--pkgs-dir DIR] [--no-pyc]
+              [--virtual-override NAME=VALUE]... [--allow-script PACKAGE]...
               [--nvidia-smi PATH] [--timeout DURATION] SPEC...
-goomba create --lock FILE -p PREFIX [--pkgs-dir DIR] [--no-pyc]
+goomba create --lock FILE (-n NAME | -p PREFIX) [--pkgs-dir DIR] [--no-pyc]
               [--virtual-from-lock] [--virtual-override NAME=VALUE]...
-              [--nvidia-smi PATH] [--timeout DURATION]
+              [--allow-script PACKAGE]... [--nvidia-smi PATH]
+              [--timeout DURATION]
+goomba install [-n NAME | -p PREFIX] [--dry-run] [--prune] [-c CHANNEL]...
+               [the other flags of create] SPEC...
+goomba update [-n NAME | -p PREFIX] [--dry-run] [--prune] [-c CHANNEL]...
+              [the other flags of create] (--all | SPEC...)
+goomba remove [-n NAME | -p PREFIX] [--dry-run] [--cascade] PACKAGE...
+goomba list [-n NAME | -p PREFIX] [--json]
+goomba run (-n NAME | -p PREFIX) PROGRAM [ARGUMENT]...
+goomba activate (NAME | PATH) [--run-scripts]
+goomba deactivate
+goomba shell-hook
+goomba env list
+goomba env remove (-n NAME | -p PREFIX) --yes
+goomba search [-c CHANNEL]... [--platform P] [--offline]
+              [--repodata-dir DIR] [--timeout DURATION] SPEC
 goomba lock [-c CHANNEL]... [--platform P] [--offline] [--repodata-dir DIR]
             [--virtual-override NAME=VALUE]... [--nvidia-smi PATH]
             [--timeout DURATION] -o FILE SPEC...
 goomba lock --from-prefix PREFIX -o FILE
 goomba export --explicit --lock FILE
-goomba list -p PREFIX
+goomba clean (--packages | --index | --all) [--dry-run]
+goomba info
+goomba version
 ```
 
 - **Flag order.** Flags and SPECs may come in any order, and `--` ends the
@@ -58,13 +75,14 @@ This is `micromamba create -p ./py312 -c conda-forge python=3.12 pip`
 without micromamba.
 
 - **The prefix** must not exist, or must be an empty directory of yours.
-  goomba never installs into an existing environment.
+  To change an environment that exists, see
+  [below](#change-an-environment).
 - **Channels** are given with `-c`, highest priority first. Priority is
   strict. Without `-c`, goomba uses conda-forge and says so.
 - **pip is not added.** micromamba adds pip to python by default; goomba
   installs only what you ask for.
-- **Running it.** The environment is not activated. Run its programs by
-  path: `./py312/bin/python`.
+- **Running it.** The environment is not activated. Run its programs by path
+  (`./py312/bin/python`), or see [below](#use-an-environment).
 
 ```sh
 ./py312/bin/python -c 'import ssl, sqlite3; print("ok")'
@@ -87,6 +105,23 @@ The following packages are incompatible
 └─ python 3.12.* cannot be installed because there are no viable options:
    └─ python 3.12.0 | 3.12.1 | ... | 3.12.15, which conflicts with the versions reported above.
 ```
+
+### Packages with link scripts
+
+goomba never runs package scripts, and refuses a package that ships one.
+`--allow-script PACKAGE` installs that package anyway, with its script in
+place but not run. Repeat it for each package. ffmpeg, for example, depends
+on gdk-pixbuf, which has a post-link script:
+
+```sh
+goomba create -p ./video --allow-script gdk-pixbuf python=3.11 ffmpeg
+```
+
+Whatever the script would have set up is missing. gdk-pixbuf's builds a
+cache of its image loaders; encoding video does not need it, but a program
+that loads images through gdk-pixbuf might. A script named for another
+package, or placed outside `bin` or `Scripts`, is refused even with the
+flag.
 
 ## Lock, then create from the lockfile
 
@@ -156,6 +191,99 @@ bzip2             1.0.8      hda65f42_10           conda-forge
 process is installing or removing it right now, or an installation did not
 finish.
 
+`--json` prints a JSON array instead, with each package's URL, sha256 and
+the spec it was asked for with.
+
+## Name environments
+
+`-n NAME` stands for the prefix `envs/NAME` below the root directory, which is
+`$GOOMBA_ROOT`, or `~/.goomba`. Wherever a command takes `-p PREFIX` for an
+environment, it takes `-n NAME` too (except `lock --from-prefix`).
+
+```sh
+goomba create -n demo python=3.12 pip
+goomba env list
+goomba env remove -n demo --yes
+```
+
+`install`, `update`, `remove` and `list` use the active environment when given
+neither. `env remove` deletes the environment with everything in it, your own
+files included, and therefore insists on `--yes`.
+
+## Change an environment
+
+```sh
+goomba install -n demo scipy
+goomba update -n demo numpy
+goomba update -n demo --all
+goomba remove -n demo scipy
+```
+
+```
+~ numpy   1.26.4 -> 2.5.5  requested
+~ pandas  2.2.0 -> 3.1.2   needed by the change
+
+0 added, 2 replaced, 0 removed; 42 packages -> 42
+```
+
+goomba prints what changes and does it, without asking. `--dry-run` only
+prints it, and only reads the environment.
+
+- **All or nothing.** The change is made in a copy beside the environment,
+  which then takes its place in one step. A failure or a kill leaves the old
+  environment or the new one. See
+  [transactions.md](transactions.md#changing-an-environment).
+- **Other packages stay as they are** unless the change needs them to move.
+  Python keeps its minor version unless you name it.
+- **What you asked for still applies.** An environment made with `numpy=1.26`
+  keeps that numpy. `install` replaces the spec: `goomba install numpy` drops
+  the pin, `goomba install 'numpy>=2'` sets another. `update numpy` keeps it.
+- **Packages nothing needs any more stay** after an install or an update,
+  because something installed with pip may use them. `--prune` removes them.
+- **`remove`** also removes what only the removed packages needed. It refuses
+  to break a package you asked for; `--cascade` removes that one too.
+- **Your own files and pip packages are kept.** After a change of Python's
+  minor version, pip packages have to be installed again; goomba names them.
+- **Channels.** Without `-c`, goomba uses the environment's channel. If it has
+  several, give them with `-c`, because their priority is not recorded.
+- **Every package needs a sha256** in conda-meta, as for
+  `lock --from-prefix`.
+
+## Use an environment
+
+`run` runs one program in an environment. The flags after the program's name
+are the program's own, and goomba's process becomes the program, so signals and
+the exit status are its own.
+
+```sh
+goomba run -n demo python -m pip install cowsay
+```
+
+To activate environments in your shell (bash, zsh or another POSIX shell), put
+this in its startup file:
+
+```sh
+eval "$(goomba shell-hook)"
+```
+
+Then `goomba activate demo` and `goomba deactivate` work as with conda. They
+set PATH, the prompt, `CONDA_PREFIX`, `CONDA_DEFAULT_ENV` and `CONDA_SHLVL`.
+Environments do not stack: activating a second one leaves the first.
+
+**Activation scripts are not run.** Some packages, such as compilers, ship
+scripts that set more variables when an environment is activated. They are
+package code, so `activate` lists them and runs them only with
+`--run-scripts`. `run` never does.
+
+## Look for packages
+
+```sh
+goomba search 'python=3.14'
+```
+
+`search` lists the versions of one package that match, oldest first. `info`
+prints goomba's directories and the virtual packages it detects.
+
 ## Caches
 
 | Cache | Flag | Default |
@@ -181,6 +309,11 @@ not have:
 ```sh
 goomba create --offline -p ./env-b python=3.12 pip
 ```
+
+`goomba clean --packages`, `--index` or `--all` removes the default caches
+(`--dry-run` shows how large they are). Environments keep working, since their
+files are links to the same data or copies. Do not run it while another goomba
+is installing: that installation then fails.
 
 ## Virtual packages
 
@@ -253,11 +386,14 @@ The CLI reads:
   warning.
 - The variables that locate the user cache directory, such as
   `XDG_CACHE_HOME`.
+- `GOOMBA_ROOT`, or else the home directory, to find named environments.
+- `CONDA_PREFIX`, the active environment, and `PATH`, which `run`, `activate`
+  and `deactivate` build on.
 - `SSL_CERT_FILE` and `SSL_CERT_DIR`, read by Go's TLS stack on Linux and
   other Unix systems to choose trusted certificate authorities.
 
 Nothing else in the environment changes what goomba does: no `.condarc`, no
-`MAMBA_*`, no `CONDA_*` beyond the overrides.
+`MAMBA_*`, no `CONDA_*` beyond the overrides and `CONDA_PREFIX`.
 
 ## Exit status
 

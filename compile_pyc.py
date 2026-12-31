@@ -1,5 +1,7 @@
 # Copied from libmamba data/compile_pyc.py (BSD-3-Clause, see NOTICE). goomba runs
 # it as libmamba does: <prefix>/<python> -Wi -u compile_pyc.py, sources on stdin.
+# Changed: with GOOMBA_FINAL_PREFIX set, sources below GOOMBA_STAGED_PREFIX are
+# recorded in the .pyc files under the final prefix instead.
 import os
 import sys
 from compileall import compile_file
@@ -11,6 +13,9 @@ def main():
     if max_workers <= 0:
         max_workers = None
 
+    staged = os.environ.get("GOOMBA_STAGED_PREFIX")
+    final = os.environ.get("GOOMBA_FINAL_PREFIX")
+
     results = []
     with sys.stdin:
         with ProcessPoolExecutor(max_workers=max_workers) as executor:
@@ -18,7 +23,10 @@ def main():
                 name = sys.stdin.readline().strip()
                 if not name:
                     break
-                results.append(executor.submit(compile_file, name, quiet=1))
+                ddir = None
+                if staged and final and name.startswith(staged + os.sep):
+                    ddir = os.path.dirname(final + name[len(staged):])
+                results.append(executor.submit(compile_file, name, ddir=ddir, quiet=1))
             success = all(r.result() for r in results)
     return success
 

@@ -193,6 +193,11 @@ three edge sets over the same nodes, and each must stay acyclic:
 | 1 | requirement edges moved out of dimension 0 to break a cycle |
 | 2 | `constrains` edges |
 
+The installer reads only dimension 0, for its layers. Planning a change to an
+existing environment (`change.go`) reads 0 and 1 together: what depends on a
+package, and what nothing needs any more. Dimension 2 is built and tested but
+nothing uses it yet. The solver does not use `dag` at all.
+
 A cycle is broken by moving a platform package's edge to a noarch package
 into dimension 1, so noarch packages link after the platform packages of
 their cycle, as rattler does. Any cycle left after that

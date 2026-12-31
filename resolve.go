@@ -127,7 +127,7 @@ const maxLockAttempts = 2
 //
 // Lock is safe for concurrent use; concurrent calls may share RepodataDir.
 func Lock(ctx context.Context, opt LockOptions) (*lock.Lockfile, error) {
-	lf, _, err := lockSpecs(ctx, opt)
+	lf, _, err := lockSpecs(ctx, opt, nil)
 	return lf, err
 }
 
@@ -154,7 +154,7 @@ func Create(ctx context.Context, prefix string, opt LockOptions, inst InstallOpt
 	if err := ValidateInstall(prefix, inst); err != nil {
 		return nil, err
 	}
-	lf, virt, err := lockSpecs(ctx, opt)
+	lf, virt, err := lockSpecs(ctx, opt, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +306,8 @@ func channelKey(raw string) string {
 }
 
 // lockSpecs is Lock, also returning the virtual packages the solve used.
-func lockSpecs(ctx context.Context, opt LockOptions) (*lock.Lockfile, []*record.PackageRecord, error) {
+// favored are records to keep where the specs allow it (solve.Request.Favored).
+func lockSpecs(ctx context.Context, opt LockOptions, favored []*record.PackageRecord) (*lock.Lockfile, []*record.PackageRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -332,7 +333,7 @@ func lockSpecs(ctx context.Context, opt LockOptions) (*lock.Lockfile, []*record.
 	if r.python != "" {
 		attempts = maxLockAttempts
 	}
-	req := solve.Request{Specs: opt.Specs, Constraints: opt.Constraints, Virtual: virt, ChannelAlias: opt.ChannelAlias}
+	req := solve.Request{Specs: opt.Specs, Constraints: opt.Constraints, Virtual: virt, Favored: favored, ChannelAlias: opt.ChannelAlias}
 	var sol *solve.Solution
 	prefilter := r.python
 	for attempt := 1; ; attempt++ {

@@ -1,20 +1,38 @@
-// Command goomba creates conda environments without micromamba: from match
-// specs, resolved against conda channels, or from lockfiles.
+// Command goomba creates and changes conda environments without micromamba:
+// from match specs, resolved against conda channels, or from lockfiles.
 //
 // Usage:
 //
-//	goomba create -p PREFIX [-c CHANNEL]... [--offline] [--repodata-dir DIR]
-//	              [--pkgs-dir DIR] [--no-pyc] [--virtual-override NAME=VALUE]...
+//	goomba create (-n NAME | -p PREFIX) [-c CHANNEL]... [--offline]
+//	              [--repodata-dir DIR] [--pkgs-dir DIR] [--no-pyc]
+//	              [--virtual-override NAME=VALUE]... [--allow-script PACKAGE]...
 //	              [--nvidia-smi PATH] [--timeout DURATION] SPEC...
-//	goomba create --lock FILE -p PREFIX [--pkgs-dir DIR] [--no-pyc]
+//	goomba create --lock FILE (-n NAME | -p PREFIX) [--pkgs-dir DIR] [--no-pyc]
 //	              [--virtual-from-lock] [--virtual-override NAME=VALUE]...
-//	              [--nvidia-smi PATH] [--timeout DURATION]
+//	              [--allow-script PACKAGE]... [--nvidia-smi PATH]
+//	              [--timeout DURATION]
+//	goomba install [-n NAME | -p PREFIX] [--dry-run] [--prune] [-c CHANNEL]...
+//	               [the other flags of create] SPEC...
+//	goomba update [-n NAME | -p PREFIX] [--dry-run] [--prune] [-c CHANNEL]...
+//	              [the other flags of create] (--all | SPEC...)
+//	goomba remove [-n NAME | -p PREFIX] [--dry-run] [--cascade] PACKAGE...
+//	goomba list [-n NAME | -p PREFIX] [--json]
+//	goomba run (-n NAME | -p PREFIX) PROGRAM [ARGUMENT]...
+//	goomba activate (NAME | PATH) [--run-scripts]
+//	goomba deactivate
+//	goomba shell-hook
+//	goomba env list
+//	goomba env remove (-n NAME | -p PREFIX) --yes
+//	goomba search [-c CHANNEL]... [--platform P] [--offline]
+//	              [--repodata-dir DIR] [--timeout DURATION] SPEC
 //	goomba lock [-c CHANNEL]... [--platform P] [--offline] [--repodata-dir DIR]
 //	            [--virtual-override NAME=VALUE]... [--nvidia-smi PATH]
 //	            [--timeout DURATION] -o FILE SPEC...
 //	goomba lock --from-prefix PREFIX -o FILE
 //	goomba export --explicit --lock FILE
-//	goomba list -p PREFIX
+//	goomba clean (--packages | --index | --all) [--dry-run]
+//	goomba info
+//	goomba version
 //
 // create with SPECs (match specs such as python=3.11 or "numpy >=1.26")
 // resolves them against the channels and installs the result into PREFIX,
@@ -65,6 +83,37 @@
 // conda @EXPLICIT file to standard output. list prints the packages
 // installed in PREFIX.
 //
+// An environment is named by its path (-p) or, with -n, by a name below the
+// root directory's envs: $GOOMBA_ROOT, or ~/.goomba. install, update, remove
+// and list use the active environment (CONDA_PREFIX) when neither is given.
+//
+// install, update and remove change an existing environment. The change is
+// prepared in a copy beside it, which then takes its place in one step: a
+// failure or a kill leaves the old environment or the new one, never a
+// mixture. They print what changes, and do not ask; --dry-run only prints it.
+// Other packages stay as they are unless the change needs them to move, and
+// python keeps its minor version unless it is named. Packages nothing needs
+// any more stay after an install or an update unless --prune is given. remove
+// also removes what only the removed packages needed, and refuses to break a
+// package you asked for unless --cascade is given. Without -c, install and
+// update use the channel the environment was installed from, if there is just
+// one.
+//
+// run replaces goomba with a program that runs in an environment. activate
+// and deactivate print code for a shell to evaluate; the function shell-hook
+// prints makes them change the shell they are typed in. None of them runs
+// the activation scripts packages ship, unless activate gets --run-scripts.
+//
+// env list lists the named environments. env remove deletes one, with
+// everything in it. search lists the packages that match a spec. clean
+// removes the default caches; environments keep working without them. info
+// prints the directories and virtual packages goomba uses.
+//
+// Link scripts (pre-link, post-link, pre-unlink, post-unlink) are never run,
+// and a package that ships one is refused. --allow-script PACKAGE installs
+// that package anyway, with its own script in place but not run; what the
+// script would have set up is then missing.
+//
 // Resolving and installing (create, and lock with SPECs) must finish within
 // --timeout, 10m by default: a hostile channel can make the solver run for
 // very long. A request that has no solution prints why, as a tree, and
@@ -76,8 +125,9 @@
 // The environment is read for HTTPS_PROXY and NO_PROXY (or their lower-case
 // forms; through net/http's ProxyFromEnvironment, which for the https
 // downloads goomba makes uses no other variable; a value net/http would
-// silently ignore or misread is an error instead), CONDA_OVERRIDE_*, and the
-// variables os.UserCacheDir consults. Go's TLS stack also honours
+// silently ignore or misread is an error instead), CONDA_OVERRIDE_*,
+// GOOMBA_ROOT, CONDA_PREFIX and PATH (as above), and the variables
+// os.UserCacheDir and os.UserHomeDir consult. Go's TLS stack also honours
 // SSL_CERT_FILE and SSL_CERT_DIR, which choose the trusted certificate
 // authorities on Linux and other Unix systems. Nothing else in the
 // environment, and no configuration file, changes what goomba does.
@@ -122,18 +172,36 @@ import (
 )
 
 const usage = `usage:
-  goomba create -p PREFIX [-c CHANNEL]... [--offline] [--repodata-dir DIR]
-                [--pkgs-dir DIR] [--no-pyc] [--virtual-override NAME=VALUE]...
+  goomba create (-n NAME | -p PREFIX) [-c CHANNEL]... [--offline]
+                [--repodata-dir DIR] [--pkgs-dir DIR] [--no-pyc]
+                [--virtual-override NAME=VALUE]... [--allow-script PACKAGE]...
                 [--nvidia-smi PATH] [--timeout DURATION] SPEC...
-  goomba create --lock FILE -p PREFIX [--pkgs-dir DIR] [--no-pyc]
+  goomba create --lock FILE (-n NAME | -p PREFIX) [--pkgs-dir DIR] [--no-pyc]
                 [--virtual-from-lock] [--virtual-override NAME=VALUE]...
-                [--nvidia-smi PATH] [--timeout DURATION]
+                [--allow-script PACKAGE]... [--nvidia-smi PATH]
+                [--timeout DURATION]
+  goomba install [-n NAME | -p PREFIX] [--dry-run] [--prune] [-c CHANNEL]...
+                 [the other flags of create] SPEC...
+  goomba update [-n NAME | -p PREFIX] [--dry-run] [--prune] [-c CHANNEL]...
+                [the other flags of create] (--all | SPEC...)
+  goomba remove [-n NAME | -p PREFIX] [--dry-run] [--cascade] PACKAGE...
+  goomba list [-n NAME | -p PREFIX] [--json]
+  goomba run (-n NAME | -p PREFIX) PROGRAM [ARGUMENT]...
+  goomba activate (NAME | PATH) [--run-scripts]
+  goomba deactivate
+  goomba shell-hook
+  goomba env list
+  goomba env remove (-n NAME | -p PREFIX) --yes
+  goomba search [-c CHANNEL]... [--platform P] [--offline]
+                [--repodata-dir DIR] [--timeout DURATION] SPEC
   goomba lock [-c CHANNEL]... [--platform P] [--offline] [--repodata-dir DIR]
               [--virtual-override NAME=VALUE]... [--nvidia-smi PATH]
               [--timeout DURATION] -o FILE SPEC...
   goomba lock --from-prefix PREFIX -o FILE
   goomba export --explicit --lock FILE
-  goomba list -p PREFIX
+  goomba clean (--packages | --index | --all) [--dry-run]
+  goomba info
+  goomba version
 `
 
 // defaultChannel is the channel used when no -c is given.
@@ -157,6 +225,11 @@ func main() {
 		client:   func() (*http.Client, error) { return proxyClient(os.Getenv, os.Stderr) },
 		environ:  os.Environ,
 		cacheDir: os.UserCacheDir,
+		homeDir:  os.UserHomeDir,
+		exec:     execProgram,
+	}
+	if fi, err := os.Stdout.Stat(); err == nil {
+		c.stdoutTTY = fi.Mode()&os.ModeCharDevice != 0
 	}
 	code := c.run(ctx, os.Args[1:])
 	stop()
@@ -174,6 +247,12 @@ type cli struct {
 	environ func() []string
 	// cacheDir returns the user's cache directory; nil means none.
 	cacheDir func() (string, error)
+	// homeDir returns the user's home directory; nil means none.
+	homeDir func() (string, error)
+	// exec replaces the process with a program.
+	exec func(exe string, args, env []string) error
+	// stdoutTTY reports that standard output is a terminal.
+	stdoutTTY bool
 	// virtual detects this machine's virtual packages; nil selects
 	// virtual.Detect.
 	virtual func(context.Context, virtual.Options) ([]*record.PackageRecord, error)
@@ -215,6 +294,27 @@ func (c *cli) run(ctx context.Context, args []string) int {
 		err = c.export(args[1:])
 	case "list":
 		err = c.list(args[1:])
+	case "install", "update", "remove":
+		err = c.change(ctx, args[0], args[1:])
+	case "run":
+		err = c.runCmd(args[1:])
+	case "activate":
+		err = c.activate(args[1:])
+	case "deactivate":
+		err = c.deactivate(args[1:])
+	case "shell-hook":
+		err = c.shellHook(args[1:])
+	case "env":
+		err = c.env(args[1:])
+	case "search":
+		err = c.search(ctx, args[1:])
+	case "clean":
+		err = c.clean(args[1:])
+	case "info":
+		err = c.info(ctx, args[1:])
+	case "version", "--version", "-version":
+		fmt.Fprintln(c.stdout, versionLine())
+		return exitOK
 	case "help", "-h", "--help", "-help":
 		fmt.Fprint(c.stdout, usage)
 		return exitOK
@@ -229,12 +329,17 @@ func (c *cli) run(ctx context.Context, args []string) int {
 		// Whoever read the output stopped early; there is nobody to tell.
 		return exitFailure
 	case errors.Is(err, flag.ErrHelp):
+		if args[0] == "activate" || args[0] == "deactivate" || args[0] == "shell-hook" {
+			// A shell evaluates their standard output.
+			fmt.Fprint(c.stderr, usage)
+			return exitFailure
+		}
 		fmt.Fprint(c.stdout, usage)
 		return exitOK
 	case errors.Is(err, errUsage), errors.Is(err, goomba.ErrInvalidOptions):
 		// ErrInvalidOptions: the specs, channels, platform or paths given
 		// on the command line are unusable.
-		fmt.Fprintf(c.stderr, "%s\n%s", message(err), usage)
+		fmt.Fprintf(c.stderr, "%s\n%s", message(err), usageOf(args[0]))
 		return exitUsage
 	case errors.As(err, &unsolvable):
 		// solve escapes untrusted text in explanations already; the tree's
@@ -243,7 +348,32 @@ func (c *cli) run(ctx context.Context, args []string) int {
 		return exitFailure
 	}
 	fmt.Fprintln(c.stderr, message(err))
+	var script *link.LinkScriptError
+	if errors.As(err, &script) && script.Allowable {
+		name := terminalSafe(script.Package)
+		fmt.Fprintf(c.stderr, "goomba never runs package scripts. To install %s without running its script, add --allow-script %s; whatever the script sets up will be missing.\n", name, name)
+	}
 	return exitFailure
+}
+
+// usageOf returns the usage of one command, or of all for a name that is
+// none.
+func usageOf(cmd string) string {
+	var b strings.Builder
+	in := false
+	for line := range strings.SplitSeq(strings.TrimPrefix(usage, "usage:\n"), "\n") {
+		if rest, ok := strings.CutPrefix(line, "  goomba "); ok {
+			name, _, _ := strings.Cut(rest, " ")
+			in = name == cmd
+		}
+		if in && line != "" {
+			b.WriteString(line + "\n")
+		}
+	}
+	if b.Len() == 0 {
+		return usage
+	}
+	return "usage:\n" + b.String()
 }
 
 // message formats err for the terminal with one "goomba: " prefix (the
@@ -372,19 +502,23 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 func (c *cli) create(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("create", flag.ContinueOnError)
 	lockFile := fs.String("lock", "", "lockfile to install")
-	prefix := fs.String("p", "", "environment prefix to create")
+	t := addTarget(fs)
+	addYes(fs)
 	pkgsDir := fs.String("pkgs-dir", "", "package cache (default: <user cache dir>/goomba/pkgs)")
 	noPyc := fs.Bool("no-pyc", false, "do not byte-compile noarch: python packages")
 	fromLock := fs.Bool("virtual-from-lock", false, "check virtual packages against the lockfile's, not this machine's")
 	nvidiaSMI := fs.String("nvidia-smi", "", "absolute path of nvidia-smi, to detect __cuda and __cuda_arch")
 	var overrideFlags listFlag
 	fs.Var(&overrideFlags, "virtual-override", "NAME=VALUE: override a virtual package (repeatable; empty VALUE removes it)")
+	var allowScripts listFlag
+	fs.Var(&allowScripts, "allow-script", "PACKAGE: install this package's own link script instead of refusing it; it is never run (repeatable)")
 	rf := addResolveFlags(fs)
 	specs, err := parseMixed(fs, args)
 	if err != nil {
 		return err
 	}
-	if err := checkRequired(fs, map[string]*string{"p": prefix}); err != nil {
+	abs, err := t.path(c, "create", false)
+	if err != nil {
 		return err
 	}
 	if err := checkLineBreaks(fs, specs); err != nil {
@@ -413,10 +547,6 @@ func (c *cli) create(ctx context.Context, args []string) error {
 	if *pkgsDir, err = c.defaultDir(*pkgsDir, "pkgs", "create", "--pkgs-dir"); err != nil {
 		return err
 	}
-	abs, err := filepath.Abs(*prefix)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(ctx, *rf.timeout)
 	defer cancel()
 	var client *http.Client
@@ -426,11 +556,12 @@ func (c *cli) create(ctx context.Context, args []string) error {
 		}
 	}
 	opt := goomba.InstallOptions{
-		PkgsDir:    *pkgsDir,
-		Client:     client,
-		CompilePyc: !*noPyc,
-		Progress:   syncProgress(c.installProgress),
-		Cmd:        "goomba create " + strings.Join(args, " "),
+		PkgsDir:      *pkgsDir,
+		Client:       client,
+		CompilePyc:   !*noPyc,
+		AllowScripts: allowScripts,
+		Progress:     syncProgress(c.installProgress),
+		Cmd:          "goomba create " + strings.Join(args, " "),
 	}
 	// Refuse a prefix or options that cannot work before detecting virtual
 	// packages (nvidia-smi) or saying anything about channels.
@@ -853,11 +984,23 @@ func (c *cli) lockPrefix(ctx context.Context, prefix, out string) error {
 	if _, err := os.Lstat(filepath.Join(abs, "conda-meta", ".goomba-incomplete")); err == nil {
 		return fmt.Errorf("%s is incomplete: an installation into it did not finish or is still running; not locking it", abs)
 	}
-	// The platform is inferred from the records; an environment of only
-	// noarch packages is taken to be for this machine.
-	recs, err := link.ReadCondaMeta(abs)
+	lf, err := prefixLock(ctx, abs)
 	if err != nil {
 		return err
+	}
+	if out == "-" {
+		return lf.Write(c.stdout)
+	}
+	return writeFileAtomic(out, lf.Write)
+}
+
+// prefixLock returns the lockfile of the environment at prefix. The platform
+// is inferred from the records; an environment of only noarch packages is
+// taken to be for this machine.
+func prefixLock(ctx context.Context, prefix string) (*lock.Lockfile, error) {
+	recs, err := link.ReadCondaMeta(prefix)
+	if err != nil {
+		return nil, err
 	}
 	platform := virtual.HostPlatform()
 	for _, r := range recs {
@@ -866,14 +1009,7 @@ func (c *cli) lockPrefix(ctx context.Context, prefix, out string) error {
 			break
 		}
 	}
-	lf, err := lock.FromPrefixContext(ctx, abs, platform)
-	if err != nil {
-		return err
-	}
-	if out == "-" {
-		return lf.Write(c.stdout)
-	}
-	return writeFileAtomic(out, lf.Write)
+	return lock.FromPrefixContext(ctx, prefix, platform)
 }
 
 func (c *cli) export(args []string) error {
@@ -895,11 +1031,12 @@ func (c *cli) export(args []string) error {
 
 func (c *cli) list(args []string) error {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
-	prefix := fs.String("p", "", "environment prefix")
-	if err := parse(fs, args, map[string]*string{"p": prefix}); err != nil {
+	t := addTarget(fs)
+	asJSON := fs.Bool("json", false, "print a JSON array")
+	if err := parse(fs, args, nil); err != nil {
 		return err
 	}
-	abs, err := filepath.Abs(*prefix)
+	abs, err := t.path(c, "list", true)
 	if err != nil {
 		return err
 	}
@@ -916,6 +1053,9 @@ func (c *cli) list(args []string) error {
 		} else {
 			fmt.Fprintf(c.stderr, "goomba: warning: %s is incomplete: an installation into it did not finish\n", terminalSafe(abs))
 		}
+	}
+	if *asJSON {
+		return c.listJSON(recs)
 	}
 	tw := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "Name\tVersion\tBuild\tChannel")
