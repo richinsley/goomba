@@ -231,6 +231,25 @@ func TestPlanUpdate(t *testing.T) {
 	}
 }
 
+// A relative prefix works for a change as it does for InstallLock.
+func TestChangeRelativePrefix(t *testing.T) {
+	prefix, lo := changeEnv(t)
+	t.Chdir(filepath.Dir(prefix))
+	rel := "." + string(filepath.Separator) + filepath.Base(prefix)
+	c, err := PlanUpdate(ctxT(t), rel, UpdateOptions{Lock: lo, Install: []string{"extra"}})
+	must(t, err)
+	if !c.Empty() {
+		t.Errorf("PlanUpdate: steps %v, want none", stepText(c))
+	}
+	c, err = PlanRemove(ctxT(t), rel, []string{"extra"}, false)
+	must(t, err)
+	wantSteps(t, c, "-extra:requested")
+	must(t, ApplyChange(ctxT(t), rel, c, InstallOptions{PkgsDir: filepath.Join(tempDir(t), "pkgs")}))
+	if _, err := PlanRemove(ctxT(t), rel, []string{"extra"}, false); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("after the change: %v, want ErrNotInstalled", err)
+	}
+}
+
 func TestPlanUnfinished(t *testing.T) {
 	prefix, _ := changeEnv(t)
 	must(t, os.WriteFile(filepath.Join(prefix, "conda-meta", envdir.Marker), nil, 0o644))

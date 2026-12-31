@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -133,6 +134,11 @@ type envState struct {
 func readInstalled(ctx context.Context, prefix string) (*envState, error) {
 	if err := CheckComplete(prefix); err != nil {
 		return nil, err
+	}
+	// Package link takes absolute prefixes only.
+	prefix, err := filepath.Abs(prefix)
+	if err != nil {
+		return nil, fmt.Errorf("goomba: %w", err)
 	}
 	lf, err := readPrefixLock(ctx, prefix)
 	if err != nil {
